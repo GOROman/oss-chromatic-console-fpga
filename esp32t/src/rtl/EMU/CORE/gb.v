@@ -19,7 +19,9 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>. 
 //
 
-module gb (
+module gb #(
+    parameter SKIP_BOOT = 1'b0
+) (
    input reset,
    
     input clk_sys,
@@ -1036,7 +1038,7 @@ assign SS_Top_BACK[23] = boot_rom_enabled;
 
 always @(posedge clk_sys) begin
     if(reset_ss)
-        boot_rom_enabled <= SS_Top[23]; // 1'b1;
+        boot_rom_enabled <= SKIP_BOOT ? 1'b0 : SS_Top[23]; // 1'b1;
     else if (ce) begin 
         if((cpu_addr == 16'hff50) && !cpu_wr_n_edge)
         begin

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE gowin-fpga-project>
+<Project>
+    <Template>FPGA</Template>
+    <Version>5</Version>
+    <Device name="GW2A-18C" pn="GW2A-LV18PG256C8/I7">gw2a18c-011</Device>
+    <FileList>
+        <File path="src/board/tang_primer_20k_dock/core_smoke_top.sv" type="file.verilog" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/top.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/EMU/CORE/cheatcodes.sv" type="file.verilog" enable="1"/>
+        <File path="src/rtl/EMU/CORE/dpramV.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/EMU/CORE/dpram_difV.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/EMU/CORE/gb.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/EMU/CORE/link.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/EMU/CORE/sprites.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/EMU/CORE/video.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/EMU/CORE/videoBypass.v" type="file.verilog" enable="1"/>
+        <File path="src/Gameboy_MiSTer/rtl/hdma.v" type="file.verilog" enable="1"/>
+        <File path="src/Gameboy_MiSTer/rtl/timer.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/EMU/CORE/bus_savestates.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/rtl/EMU/CORE/gbc_snd.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/rtl/EMU/CORE/T80/GBse.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/rtl/EMU/CORE/T80/T80.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/rtl/EMU/CORE/T80/T80_MCode.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/Gameboy_MiSTer/rtl/T80/T80_ALU.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/Gameboy_MiSTer/rtl/T80/T80_Pack.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/Gameboy_MiSTer/rtl/T80/T80_Reg.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/Gameboy_MiSTer/rtl/gb_savestates.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/Gameboy_MiSTer/rtl/gb_statemanager.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/Gameboy_MiSTer/rtl/reg_savestates.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/tang_primer_20k_dock_core.cst" type="file.cst" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/tang_primer_20k_dock_core.sdc" type="file.sdc" enable="1"/>
+    </FileList>
+</Project>
