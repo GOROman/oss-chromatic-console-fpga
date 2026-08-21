@@ -27,6 +27,125 @@ You will receive an email within a few minutes with a `.lic` file attached. Run 
 ## Building
 Once in the IDE, load `evt1_x2.gprj` project and click on the green recycle-like button icon to run synthesis and PnR. This will take about 5-10 minutes to complete.
 
+## Experimental Tang Primer 20K Dock Port
+
+The `port/tang-primer-20k` branch contains an experimental port for the Sipeed
+Tang Primer 20K core board with the Dock expansion board. It targets
+`GW2A-LV18PG256C8/I7` and is a separate board integration; its bitstream is not
+compatible with the Chromatic's `GW5A-25` FPGA.
+
+See [ROADMAP.md](ROADMAP.md) for the staged implementation and validation plan.
+
+### Hardware-verified status
+
+- Game Boy CPU, PPU, and APU built from the existing Chromatic/MiSTer RTL
+- 640x480 HDMI video with a centered 3x-scaled 160x144 Game Boy image
+- UART ROM upload with length and CRC32 validation before reset release
+- 32 KiB ROM-only images and 64 KiB MBC1 images
+- Super Mario Land and Tetris observed running from FPGA BSRAM
+- PT8211-compatible stereo output through the Dock 3.5 mm audio jack
+- Gowin synthesis, placement, routing, and timing analysis completed with zero
+  setup and hold violations
+
+HDMI audio packet transport is under development and has not yet been observed
+on hardware. The current verified audio output is the Dock's analog 3.5 mm jack.
+
+### Architecture
+
+The Game Boy itself is largely reused from the original project. The Tang top
+level replaces the Chromatic-specific cartridge, LCD, memory, clock, and board
+interfaces with:
+
+- a 64 KiB dual-port BSRAM cartridge image
+- a small ROM-only/MBC1 mapper
+- a 2-bit Game Boy frame buffer and Gowin `OSER10` HDMI output
+- a CRC-protected Dock UART loader
+- a PT8211 serial DAC interface
+
+The original CPU core exposes a Z80-style internal bus, while only the
+cartridge-selected address, data, read, and write cycles reach the Tang
+cartridge memory. No copyrighted ROM image or Nintendo boot ROM is included.
+
+### Build
+
+Run the Tang build from the `esp32t` directory with a Gowin installation that
+supports `GW2A-18C` and SystemVerilog 2017:
+
+```bash
+cd esp32t
+gw_sh build_tang_primer_20k_dock_core_smoke.tcl
+```
+
+The generated SRAM bitstream is:
+
+```text
+esp32t/impl/pnr/tang_primer_20k_dock_core_smoke.fs
+```
+
+### Program the Dock
+
+Confirm that the connected device is a `GW2A(R)-18(C)` before programming:
+
+```bash
+openFPGALoader --detect \
+  --cable ft2232 \
+  --ftdi-serial 'FactoryAIOT Pro'
+
+openFPGALoader --write-sram \
+  --cable ft2232 \
+  --ftdi-serial 'FactoryAIOT Pro' \
+  esp32t/impl/pnr/tang_primer_20k_dock_core_smoke.fs
+```
+
+### Upload a ROM
+
+The host uploader requires Python and `pyserial`. Use only ROM images that you
+are legally permitted to use.
+
+```bash
+python3 esp32t/tools/upload_tang_primer_20k_rom.py \
+  --port /dev/cu.usbserial-1101 \
+  /path/to/game.gb
+```
+
+The uploader sends a fixed 64 KiB payload followed by CRC32. A 32 KiB ROM-only
+image is padded for transport without changing its original file. The FPGA
+responds with `K` only after the complete payload passes CRC validation.
+
+Current limitation: uploading a second ROM while a game is running does not
+yet reset the Game Boy core at the start of the transfer. Reload the FPGA SRAM
+bitstream before switching games, then upload the new ROM.
+
+### Original cartridge and link-cable interfaces
+
+The original Chromatic connects approximately 30 FPGA signals to a physical
+5 V Game Boy cartridge bus. Its cartridge supplies the MBC hardware, so the
+Chromatic FPGA does not need to emulate the mapper. The Tang port currently
+uses an internal ROM image instead and does not expose a physical cartridge or
+link-cable connector.
+
+An external Tang cartridge adapter is feasible using the Dock's unused RGB LCD
+and DVP camera connectors:
+
+- RGB LCD connector: 20 FPGA signals
+- DVP camera connector: 16 FPGA signals
+- required Game Boy cartridge bus: 16 address, 8 bidirectional data, and 5
+  control signals
+- additional signals can control data direction, translator output enable, and
+  cartridge detection
+
+The Game Boy cartridge bus is 5 V and must not be connected directly to Tang
+3.3 V GPIO. A suitable adapter needs direction-controlled dual-supply level
+translators, for example a 16-bit translator for address, an 8-bit bidirectional
+translator for data, and another translator for control signals. Cartridge
+power must come from a verified 5 V rail, and cartridges should only be
+inserted or removed with power off.
+
+The Game Boy link-cable engine remains present in the reused core, but the Tang
+top currently ties its clock and serial inputs high and leaves its outputs
+unconnected. A physical link port also requires 5 V level translation and a
+bidirectional clock path.
+
 ## Flashing
 Flashing can be performed using the official [Gowin Programmer](https://www.gowinsemi.com/en/) software or the [`openFPGALoader`](https://github.com/trabucayre/openFPGALoader) utility through the Chromatic's USB interface. The Gowin Programmer requires the installation of the GWU2X device driver.
 
