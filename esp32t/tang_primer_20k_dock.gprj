@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE gowin-fpga-project>
+<Project>
+    <Template>FPGA</Template>
+    <Version>5</Version>
+    <Device name="GW2A-18C" pn="GW2A-LV18PG256C8/I7">gw2a18c-011</Device>
+    <FileList>
+        <File path="src/board/tang_primer_20k_dock/top.v" type="file.verilog" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/tang_primer_20k_dock.cst" type="file.cst" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/tang_primer_20k_dock.sdc" type="file.sdc" enable="1"/>
+    </FileList>
+</Project>

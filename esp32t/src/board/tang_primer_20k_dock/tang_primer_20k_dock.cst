@@ -1,0 +1,38 @@
+// Tang Primer 20K core board + Dock
+// Device: GW2A-LV18PG256C8/I7
+// Pin assignments are based on the Sipeed TangPrimer-20K-example projects.
+
+IO_LOC "clk_27mhz" H11;
+IO_PORT "clk_27mhz" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+IO_LOC "key_n" T10;
+IO_PORT "key_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+IO_LOC "led_n[0]" L16;
+IO_LOC "led_n[1]" L14;
+IO_LOC "led_n[2]" N14;
+IO_LOC "led_n[3]" N16;
+IO_PORT "led_n[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_PORT "led_n[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_PORT "led_n[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_PORT "led_n[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+
+IO_LOC "tmds_clk_p" G16,H15;
+IO_LOC "tmds_data_p[0]" H14,H16;
+IO_LOC "tmds_data_p[1]" J15,K16;
+IO_LOC "tmds_data_p[2]" K14,K15;
+IO_PORT "tmds_clk_p" IO_TYPE=LVCMOS33D PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "tmds_data_p[0]" IO_TYPE=LVCMOS33D PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "tmds_data_p[1]" IO_TYPE=LVCMOS33D PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "tmds_data_p[2]" IO_TYPE=LVCMOS33D PULL_MODE=NONE BANK_VCCIO=3.3;
+
+// The following DDR3 pins are reserved for the next porting stage. They remain
+// commented until the DDR3 controller ports are present in the board top.
+// bank: H5 D3 H4
+// addr[13:0]: C8 A3 B7 K3 F9 A5 D8 B1 E6 C4 F8 D6 A4 F7
+// odt/cke/we/cas/ras/reset_n/cs: R3 J2 L2 R6 R4 B9 P5
+// ck_p/ck_n: J1 J3
+// dm[1:0]: K5 G1
+// dq[15:0]: M2 R1 H3 P4 L1 N2 K4 M3 B3 E1 C1 E2 F3 F4 F5 G5
+// dqs1_p/dqs1_n: J5 K6
+// dqs0_p/dqs0_n: G2 G3
