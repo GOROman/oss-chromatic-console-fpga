@@ -510,21 +510,55 @@ module tang_primer_20k_dock_core_smoke_top (
         end
     end
 
+    // 25.2 MHz / 525 = exactly 48 kHz. The HDMI packet picker samples the
+    // latest synchronized APU value on each one-pixel-wide pulse.
+    reg [9:0] hdmi_audio_divider = 10'd0;
+    wire hdmi_audio_tick = (hdmi_audio_divider == 10'd524);
+    reg [15:0] hdmi_audio_l_meta = 16'd0;
+    reg [15:0] hdmi_audio_l_sync = 16'd0;
+    reg [15:0] hdmi_audio_r_meta = 16'd0;
+    reg [15:0] hdmi_audio_r_sync = 16'd0;
+    always @(posedge pixel_clk or posedge video_reset) begin
+        if (video_reset) begin
+            hdmi_audio_divider <= 10'd0;
+            hdmi_audio_l_meta <= 16'd0;
+            hdmi_audio_l_sync <= 16'd0;
+            hdmi_audio_r_meta <= 16'd0;
+            hdmi_audio_r_sync <= 16'd0;
+        end else begin
+            hdmi_audio_divider <= hdmi_audio_tick
+                ? 10'd0 : hdmi_audio_divider + 1'b1;
+            hdmi_audio_l_meta <= dac_left;
+            hdmi_audio_l_sync <= hdmi_audio_l_meta;
+            hdmi_audio_r_meta <= dac_right;
+            hdmi_audio_r_sync <= hdmi_audio_r_meta;
+        end
+    end
+
+    wire [15:0] hdmi_audio_sample [1:0];
+    assign hdmi_audio_sample[0] = hdmi_audio_l_sync;
+    assign hdmi_audio_sample[1] = hdmi_audio_r_sync;
+
     wire [9:0] tmds_blue;
     wire [9:0] tmds_green;
     wire [9:0] tmds_red;
-    tmds_encoder u_enc_b (
-        .clk(pixel_clk), .reset(video_reset), .de(hdmi_active),
-        .control({hdmi_vsync, hdmi_hsync}), .data(hdmi_blue),
-        .symbol(tmds_blue)
-    );
-    tmds_encoder u_enc_g (
-        .clk(pixel_clk), .reset(video_reset), .de(hdmi_active),
-        .control(2'b00), .data(hdmi_green), .symbol(tmds_green)
-    );
-    tmds_encoder u_enc_r (
-        .clk(pixel_clk), .reset(video_reset), .de(hdmi_active),
-        .control(2'b00), .data(hdmi_red), .symbol(tmds_red)
+    hdmi_packetizer #(
+        .VIDEO_ID_CODE(1),
+        .DVI_OUTPUT(1'b0),
+        .VIDEO_REFRESH_RATE(60.0),
+        .AUDIO_RATE(48000),
+        .AUDIO_BIT_WIDTH(16),
+        .VENDOR_NAME({"GOROman", 8'd0}),
+        .PRODUCT_DESCRIPTION({"Chromatic Tang", 16'd0})
+    ) u_hdmi_packetizer (
+        .clk_pixel(pixel_clk),
+        .clk_audio(hdmi_audio_tick),
+        .reset(video_reset),
+        .rgb({hdmi_red, hdmi_green, hdmi_blue}),
+        .audio_sample_word(hdmi_audio_sample),
+        .tmds_symbol_b(tmds_blue),
+        .tmds_symbol_g(tmds_green),
+        .tmds_symbol_r(tmds_red)
     );
     tmds_serializer u_ser_b (
         .pixel_clk(pixel_clk), .serial_clk(serial_clk), .reset(video_reset),

@@ -7,6 +7,15 @@
     <FileList>
         <File path="src/board/tang_primer_20k_dock/core_smoke_top.sv" type="file.verilog" enable="1"/>
         <File path="src/board/tang_primer_20k_dock/top.v" type="file.verilog" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/hdmi/audio_clock_regeneration_packet.sv" type="file.verilog" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/hdmi/audio_info_frame.sv" type="file.verilog" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/hdmi/audio_sample_packet.sv" type="file.verilog" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/hdmi/auxiliary_video_information_info_frame.sv" type="file.verilog" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/hdmi/hdmi_packetizer.sv" type="file.verilog" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/hdmi/packet_assembler.sv" type="file.verilog" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/hdmi/packet_picker.sv" type="file.verilog" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/hdmi/source_product_description_info_frame.sv" type="file.verilog" enable="1"/>
+        <File path="src/board/tang_primer_20k_dock/hdmi/tmds_channel.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/EMU/CORE/cheatcodes.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/EMU/CORE/dpramV.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/EMU/CORE/dpram_difV.v" type="file.verilog" enable="1"/>
