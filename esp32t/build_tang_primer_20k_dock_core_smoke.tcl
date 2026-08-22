@@ -10,6 +10,8 @@ set_option -output_base_name tang_primer_20k_dock_core_smoke
 
 add_file -type verilog "src/board/tang_primer_20k_dock/core_smoke_top.sv"
 add_file -type verilog "src/board/tang_primer_20k_dock/top.v"
+add_file -type verilog "src/board/tang_primer_20k_dock/gowin_dpb_8.v"
+add_file -type verilog "src/board/tang_primer_20k_dock/gowin_cgb_indexed_framebuffer.v"
 add_file -type verilog "src/board/tang_primer_20k_dock/hdmi/audio_clock_regeneration_packet.sv"
 add_file -type verilog "src/board/tang_primer_20k_dock/hdmi/audio_info_frame.sv"
 add_file -type verilog "src/board/tang_primer_20k_dock/hdmi/audio_sample_packet.sv"

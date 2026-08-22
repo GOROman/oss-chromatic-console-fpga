@@ -7,6 +7,10 @@
 module tang_primer_20k_dock_core_smoke_top (
     input  wire       clk_27mhz,
     input  wire       key_n,
+    input  wire       key_s1_n,
+    input  wire       key_s2_n,
+    input  wire       key_s3_n,
+    input  wire       key_s4_n,
     input  wire       uart_rx,
     output wire       uart_tx,
     output wire       pa_en,
@@ -39,9 +43,10 @@ module tang_primer_20k_dock_core_smoke_top (
     wire loader_ready;
     wire loader_error;
     wire loader_activity;
+    wire loader_reset;
     reg [1:0] loader_ready_sync = 2'b00;
-    always @(posedge core_clk or negedge key_n) begin
-        if (!key_n)
+    always @(posedge core_clk) begin
+        if (loader_reset)
             loader_ready_sync <= 2'b00;
         else
             loader_ready_sync <= {loader_ready_sync[0], loader_ready};
@@ -94,14 +99,44 @@ module tang_primer_20k_dock_core_smoke_top (
     wire        boot_rom_enabled;
     wire [15:0] audio_l;
     wire [15:0] audio_r;
+    wire [15:0] debug_cpu_pc;
+    wire [15:0] debug_cpu_sp;
+    wire [15:0] debug_cpu_af;
+    wire [15:0] debug_cpu_bus_addr;
+    wire [7:0]  debug_cpu_bus_data;
+    wire [103:0] debug_apu_regs;
+    wire [1:0] joy_p54;
+    reg  [3:0] joy_din = 4'hf;
 
-    gb #(.SKIP_BOOT(1'b1)) u_gameboy (
+    // Core-board keys are active-low. Synchronize them into the Game Boy
+    // clock domain before forming the P14/P15 joypad matrix response.
+    (* async_reg = "true" *) reg [3:0] keys_meta = 4'hf;
+    (* async_reg = "true" *) reg [3:0] keys_sync = 4'hf;
+    always @(posedge core_clk) begin
+        keys_meta <= {key_s1_n, key_s2_n, key_s3_n, key_s4_n};
+        keys_sync <= keys_meta;
+        case (joy_p54)
+            // Both rows selected: combine direction and button contacts.
+            2'b00: joy_din <= {2'b11, keys_sync[2], keys_sync[1]} &
+                              {keys_sync[3], 2'b11, keys_sync[0]};
+            // P15 button row: START, SELECT, B, A.
+            2'b01: joy_din <= {keys_sync[3], 2'b11, keys_sync[0]};
+            // P14 direction row: DOWN, UP, LEFT, RIGHT.
+            2'b10: joy_din <= {2'b11, keys_sync[2], keys_sync[1]};
+            default: joy_din <= 4'hf;
+        endcase
+    end
+
+    gb #(
+        .SKIP_BOOT(1'b0),
+        .USE_GOWIN_BSRAM(1'b1)
+    ) u_gameboy (
         .reset(core_reset),
         .clk_sys(core_clk),
         .ce(ce),
         .ce_2x(ce_2x),
 
-        .isGBC(1'b0),
+        .isGBC(1'b1),
         .real_cgb_boot(1'b0),
         .paletteOff(1'b0),
         .customPaletteEna(1'b0),
@@ -138,6 +173,12 @@ module tang_primer_20k_dock_core_smoke_top (
 
         .audio_l(audio_l),
         .audio_r(audio_r),
+        .debug_cpu_pc(debug_cpu_pc),
+        .debug_cpu_sp(debug_cpu_sp),
+        .debug_cpu_af(debug_cpu_af),
+        .debug_cpu_bus_addr(debug_cpu_bus_addr),
+        .debug_cpu_bus_data(debug_cpu_bus_data),
+        .debug_apu_regs(debug_apu_regs),
         .megaduck(1'b0),
 
         .lcd_clkena(lcd_clkena),
@@ -147,8 +188,8 @@ module tang_primer_20k_dock_core_smoke_top (
         .lcd_on(lcd_on),
         .lcd_vsync(lcd_vsync),
 
-        .joy_p54(),
-        .joy_din(4'hf),
+        .joy_p54(joy_p54),
+        .joy_din(joy_din),
         .speed(),
         .DMA_on(),
         .hdma_active(),
@@ -201,13 +242,22 @@ module tang_primer_20k_dock_core_smoke_top (
     wire        rom_write_enable;
     wire [7:0]  rom_write_readback;
 
+    // Reset the loader once after FPGA configuration, but keep its ROM-ready
+    // state across S0. S0 is reserved for resetting only the Game Boy core.
+    reg [3:0] loader_reset_count = 4'hf;
+    always @(posedge clk_27mhz) begin
+        if (loader_reset_count != 4'd0)
+            loader_reset_count <= loader_reset_count - 1'b1;
+    end
+    assign loader_reset = (loader_reset_count != 4'd0);
+
     uart_rom_loader #(
         .CLOCK_HZ(27000000),
         .BAUD(115200),
         .ROM_BYTES(65536)
     ) u_rom_loader (
         .clk(clk_27mhz),
-        .reset(!key_n),
+        .reset(loader_reset),
         .uart_rx(uart_rx),
         .uart_tx(uart_tx),
         .rom_write_addr(rom_write_addr),
@@ -218,11 +268,14 @@ module tang_primer_20k_dock_core_smoke_top (
         .activity(loader_activity)
     );
 
-    dpramV #(.addr_width(16), .data_width(8)) u_cartridge_rom (
+    // The GW2A-18 has 46 BSRAMs. A 32 KiB ROM leaves exactly enough room
+    // for the full 16 KiB CGB VRAM and 32 KiB CGB WRAM. The UART protocol
+    // still transfers/pads 64 KiB, but the upper half is deliberately ignored.
+    dpramV #(.addr_width(15), .data_width(8)) u_cartridge_rom (
         .clock_a(clk_27mhz), .ce_a(1'b1),
-        .address_a(rom_write_addr), .data_a(rom_write_data),
-        .wren_a(rom_write_enable), .q_a(rom_write_readback),
-        .clock_b(core_clk), .address_b(rom_read_addr),
+        .address_a(rom_write_addr[14:0]), .data_a(rom_write_data),
+        .wren_a(rom_write_enable && !rom_write_addr[15]), .q_a(rom_write_readback),
+        .clock_b(core_clk), .address_b(rom_read_addr[14:0]),
         .data_b(8'd0), .wren_b(1'b0), .q_b(rom_read_data)
     );
 
@@ -354,17 +407,98 @@ module tang_primer_20k_dock_core_smoke_top (
 
     reg [14:0] frame_write_addr = 15'd0;
     wire frame_write = lcd_clkena && (frame_write_addr < 15'd23040);
+    reg [7:0] frame_write_x = 8'd0;
+    reg [7:0] frame_write_y = 8'd0;
+
+    // BSRAM is fully occupied by the 32 KiB cartridge, CGB VRAM/WRAM and
+    // framebuffer. Preserve full 160x144 detail by storing a 2-bit palette
+    // index per pixel, and keep four real RGB555 colors for every scanline in
+    // distributed RAM. Colors beyond four on one line are mapped to the
+    // closest of the four captured colors.
+    reg [14:0] line_color0 = 15'd0;
+    reg [14:0] line_color1 = 15'd0;
+    reg [14:0] line_color2 = 15'd0;
+    reg [14:0] line_color3 = 15'd0;
+    reg [3:0] line_color_valid = 4'd0;
+    reg        line_palette_write = 1'b0;
+    reg [9:0]  line_palette_write_addr = 10'd0;
+    reg [14:0] line_palette_write_data = 15'd0;
+
+    reg [1:0] frame_color_index;
+    always @* begin
+        if (frame_write_x == 8'd0 || lcd_data == line_color0)
+            frame_color_index = 2'd0;
+        else if (line_color_valid[1] && lcd_data == line_color1)
+            frame_color_index = 2'd1;
+        else if (line_color_valid[2] && lcd_data == line_color2)
+            frame_color_index = 2'd2;
+        else if (line_color_valid[3] && lcd_data == line_color3)
+            frame_color_index = 2'd3;
+        else if (!line_color_valid[1])
+            frame_color_index = 2'd1;
+        else if (!line_color_valid[2])
+            frame_color_index = 2'd2;
+        else if (!line_color_valid[3])
+            frame_color_index = 2'd3;
+        else
+            // Keep the overflow path tiny enough for the GW2A-18. The first
+            // four distinct colors remain exact; additional colors select one
+            // of those entries using the blue/green high bits.
+            frame_color_index = {lcd_data[14], lcd_data[9]};
+    end
+
     always @(posedge core_clk) begin
-        if (core_reset || (lcd_vsync && !lcd_vsync_d))
+        line_palette_write <= 1'b0;
+        if (core_reset || (lcd_vsync && !lcd_vsync_d)) begin
             frame_write_addr <= 15'd0;
-        else if (frame_write)
+            frame_write_x <= 8'd0;
+            frame_write_y <= 8'd0;
+            line_color_valid <= 4'd0;
+        end else if (frame_write) begin
             frame_write_addr <= frame_write_addr + 1'b1;
+            if (frame_write_x == 8'd0) begin
+                line_color0 <= lcd_data;
+                line_color_valid <= 4'b0001;
+                line_palette_write <= 1'b1;
+                line_palette_write_addr <= {frame_write_y, 2'd0};
+                line_palette_write_data <= lcd_data;
+            end else if (!line_color_valid[1] && lcd_data != line_color0) begin
+                line_color1 <= lcd_data;
+                line_color_valid[1] <= 1'b1;
+                line_palette_write <= 1'b1;
+                line_palette_write_addr <= {frame_write_y, 2'd1};
+                line_palette_write_data <= lcd_data;
+            end else if (!line_color_valid[2] && lcd_data != line_color0 &&
+                         lcd_data != line_color1) begin
+                line_color2 <= lcd_data;
+                line_color_valid[2] <= 1'b1;
+                line_palette_write <= 1'b1;
+                line_palette_write_addr <= {frame_write_y, 2'd2};
+                line_palette_write_data <= lcd_data;
+            end else if (!line_color_valid[3] && lcd_data != line_color0 &&
+                         lcd_data != line_color1 && lcd_data != line_color2) begin
+                line_color3 <= lcd_data;
+                line_color_valid[3] <= 1'b1;
+                line_palette_write <= 1'b1;
+                line_palette_write_addr <= {frame_write_y, 2'd3};
+                line_palette_write_data <= lcd_data;
+            end
+
+            if (frame_write_x == 8'd159) begin
+                frame_write_x <= 8'd0;
+                frame_write_y <= frame_write_y + 1'b1;
+                line_color_valid <= 4'd0;
+            end else begin
+                frame_write_x <= frame_write_x + 1'b1;
+            end
+        end
     end
 
     wire serial_clk;
     wire pixel_clk;
     wire video_pll_lock;
-    wire video_reset = ~key_n | ~video_pll_lock;
+    // Preserve the HDMI scan position across S0 to avoid a display re-sync.
+    wire video_reset = ~video_pll_lock;
 
     rPLL u_video_pll (
         .CLKOUT(serial_clk), .LOCK(video_pll_lock),
@@ -374,11 +508,11 @@ module tang_primer_20k_dock_core_smoke_top (
     );
     defparam u_video_pll.FCLKIN = "27";
     defparam u_video_pll.DYN_IDIV_SEL = "false";
-    defparam u_video_pll.IDIV_SEL = 2;
+    defparam u_video_pll.IDIV_SEL = 3;
     defparam u_video_pll.DYN_FBDIV_SEL = "false";
-    defparam u_video_pll.FBDIV_SEL = 13;
+    defparam u_video_pll.FBDIV_SEL = 54;
     defparam u_video_pll.DYN_ODIV_SEL = "false";
-    defparam u_video_pll.ODIV_SEL = 8;
+    defparam u_video_pll.ODIV_SEL = 2;
     defparam u_video_pll.PSDA_SEL = "0000";
     defparam u_video_pll.DYN_DA_EN = "true";
     defparam u_video_pll.DUTYDA_SEL = "1000";
@@ -394,51 +528,198 @@ module tang_primer_20k_dock_core_smoke_top (
     defparam u_pixel_div.DIV_MODE = "5";
     defparam u_pixel_div.GSREN = "false";
 
-    reg [9:0] h_count = 10'd0;
-    reg [9:0] v_count = 10'd0;
-    always @(posedge pixel_clk or posedge video_reset) begin
-        if (video_reset) begin
-            h_count <= 10'd0;
-            v_count <= 10'd0;
-        end else if (h_count == 10'd799) begin
-            h_count <= 10'd0;
-            v_count <= (v_count == 10'd524) ? 10'd0 : v_count + 1'b1;
-        end else begin
-            h_count <= h_count + 1'b1;
+    // Use the packetizer's own coordinates so RGB generation cannot acquire
+    // a persistent horizontal offset when the HDMI PLL leaves reset.
+    wire [10:0] h_count;
+    wire [9:0]  v_count;
+
+    wire hdmi_active = (h_count < 11'd1280) && (v_count < 10'd720);
+    wire hdmi_hsync = (h_count >= 11'd1390) && (h_count < 11'd1430);
+    wire hdmi_vsync = (v_count >= 10'd725) && (v_count < 10'd730);
+    wire game_region = (h_count >= 11'd320) && (h_count < 11'd960) &&
+                       (v_count >= 10'd72) && (v_count < 10'd648);
+    wire border_region = hdmi_active &&
+                         (((h_count >= 11'd316) && (h_count < 11'd320) &&
+                           (v_count >= 10'd68) && (v_count < 10'd652)) ||
+                          ((h_count >= 11'd960) && (h_count < 11'd964) &&
+                           (v_count >= 10'd68) && (v_count < 10'd652)) ||
+                          ((v_count >= 10'd68) && (v_count < 10'd72) &&
+                           (h_count >= 11'd316) && (h_count < 11'd964)) ||
+                          ((v_count >= 10'd648) && (v_count < 10'd652) &&
+                           (h_count >= 11'd316) && (h_count < 11'd964)));
+
+    wire [9:0] scaled_x = (h_count - 11'd320) >> 2;
+    wire [8:0] scaled_y = (v_count - 10'd72) >> 2;
+    wire [14:0] frame_read_addr = ({6'd0, scaled_y} << 7) +
+                                  ({6'd0, scaled_y} << 5) + scaled_x;
+    wire [14:0] frame_rgb555;
+    gowin_cgb_indexed_framebuffer u_framebuffer (
+        .write_clk(core_clk),
+        .pixel_write(frame_write),
+        .pixel_write_addr(frame_write_addr),
+        .pixel_write_data(frame_color_index),
+        .palette_write(line_palette_write),
+        .palette_write_addr(line_palette_write_addr),
+        .palette_write_data(line_palette_write_data),
+        .read_clk(pixel_clk),
+        .pixel_read_addr(frame_read_addr),
+        .palette_read_line(scaled_y[7:0]),
+        .rgb555(frame_rgb555)
+    );
+
+    // Capture a coherent debug snapshot once per Game Boy frame, then move
+    // it into the HDMI pixel clock domain after the data has settled.
+    reg [175:0] debug_snapshot_core = 176'd0;
+    reg         debug_snapshot_toggle = 1'b0;
+    always @(posedge core_clk) begin
+        if (core_reset) begin
+            debug_snapshot_core <= 176'd0;
+            debug_snapshot_toggle <= 1'b0;
+        end else if (lcd_vsync && !lcd_vsync_d) begin
+            debug_snapshot_core <= {debug_apu_regs, debug_cpu_bus_data,
+                                    debug_cpu_bus_addr, debug_cpu_af,
+                                    debug_cpu_sp, debug_cpu_pc};
+            debug_snapshot_toggle <= ~debug_snapshot_toggle;
         end
     end
 
-    wire hdmi_active = (h_count < 10'd640) && (v_count < 10'd480);
-    wire hdmi_hsync = ~((h_count >= 10'd656) && (h_count < 10'd752));
-    wire hdmi_vsync = ~((v_count >= 10'd490) && (v_count < 10'd492));
-    wire game_region = (h_count >= 10'd80) && (h_count < 10'd560) &&
-                       (v_count >= 10'd24) && (v_count < 10'd456);
-    wire border_region = hdmi_active &&
-                         (((h_count >= 10'd76) && (h_count < 10'd80) &&
-                           (v_count >= 10'd20) && (v_count < 10'd460)) ||
-                          ((h_count >= 10'd560) && (h_count < 10'd564) &&
-                           (v_count >= 10'd20) && (v_count < 10'd460)) ||
-                          ((v_count >= 10'd20) && (v_count < 10'd24) &&
-                           (h_count >= 10'd76) && (h_count < 10'd564)) ||
-                          ((v_count >= 10'd456) && (v_count < 10'd460) &&
-                           (h_count >= 10'd76) && (h_count < 10'd564)));
+    (* async_reg = "true" *) reg [1:0] debug_toggle_sync = 2'b00;
+    reg debug_toggle_seen = 1'b0;
+    reg [175:0] debug_snapshot_pixel = 176'd0;
+    always @(posedge pixel_clk or posedge video_reset) begin
+        if (video_reset) begin
+            debug_toggle_sync <= 2'b00;
+            debug_toggle_seen <= 1'b0;
+            debug_snapshot_pixel <= 176'd0;
+        end else begin
+            debug_toggle_sync <= {debug_toggle_sync[0], debug_snapshot_toggle};
+            if (debug_toggle_sync[1] != debug_toggle_seen) begin
+                debug_snapshot_pixel <= debug_snapshot_core;
+                debug_toggle_seen <= debug_toggle_sync[1];
+            end
+        end
+    end
 
-    wire [9:0] scaled_x = (h_count - 10'd80) / 10'd3;
-    wire [8:0] scaled_y = (v_count - 10'd24) / 9'd3;
-    wire [14:0] frame_read_addr = ({6'd0, scaled_y} << 7) +
-                                  ({6'd0, scaled_y} << 5) + scaled_x;
-    wire [1:0] frame_pixel;
-    wire [1:0] frame_write_readback;
-    dpramV #(.addr_width(15), .data_width(2)) u_framebuffer (
-        .clock_a(core_clk), .ce_a(1'b1),
-        .address_a(frame_write_addr), .data_a(lcd_data_gb),
-        .wren_a(frame_write), .q_a(frame_write_readback),
-        .clock_b(pixel_clk), .address_b(frame_read_addr),
-        .data_b(2'd0), .wren_b(1'b0), .q_b(frame_pixel)
-    );
+    wire [15:0] debug_pc_pixel = debug_snapshot_pixel[15:0];
+    wire [15:0] debug_sp_pixel = debug_snapshot_pixel[31:16];
+    wire [15:0] debug_af_pixel = debug_snapshot_pixel[47:32];
+    wire [15:0] debug_bus_addr_pixel = debug_snapshot_pixel[63:48];
+    wire [7:0]  debug_bus_data_pixel = debug_snapshot_pixel[71:64];
+    wire [103:0] debug_apu_pixel = debug_snapshot_pixel[175:72];
+
+    function automatic [7:0] hex_char(input [3:0] value);
+        begin
+            hex_char = (value < 4'd10) ? (8'h30 + value) : (8'h41 + value - 4'd10);
+        end
+    endfunction
+
+    function automatic [4:0] font5x7(input [7:0] character, input [2:0] row);
+        begin
+            font5x7 = 5'b00000;
+            case (character)
+                "0": case(row) 0:font5x7=5'b01110;1:font5x7=5'b10001;2:font5x7=5'b10011;3:font5x7=5'b10101;4:font5x7=5'b11001;5:font5x7=5'b10001;6:font5x7=5'b01110;default:;endcase
+                "1": case(row) 0:font5x7=5'b00100;1:font5x7=5'b01100;2:font5x7=5'b00100;3:font5x7=5'b00100;4:font5x7=5'b00100;5:font5x7=5'b00100;6:font5x7=5'b01110;default:;endcase
+                "2": case(row) 0:font5x7=5'b01110;1:font5x7=5'b10001;2:font5x7=5'b00001;3:font5x7=5'b00010;4:font5x7=5'b00100;5:font5x7=5'b01000;6:font5x7=5'b11111;default:;endcase
+                "3": case(row) 0:font5x7=5'b11110;1:font5x7=5'b00001;2:font5x7=5'b00001;3:font5x7=5'b01110;4:font5x7=5'b00001;5:font5x7=5'b00001;6:font5x7=5'b11110;default:;endcase
+                "4": case(row) 0:font5x7=5'b00010;1:font5x7=5'b00110;2:font5x7=5'b01010;3:font5x7=5'b10010;4:font5x7=5'b11111;5:font5x7=5'b00010;6:font5x7=5'b00010;default:;endcase
+                "5": case(row) 0:font5x7=5'b11111;1:font5x7=5'b10000;2:font5x7=5'b10000;3:font5x7=5'b11110;4:font5x7=5'b00001;5:font5x7=5'b00001;6:font5x7=5'b11110;default:;endcase
+                "6": case(row) 0:font5x7=5'b01110;1:font5x7=5'b10000;2:font5x7=5'b10000;3:font5x7=5'b11110;4:font5x7=5'b10001;5:font5x7=5'b10001;6:font5x7=5'b01110;default:;endcase
+                "7": case(row) 0:font5x7=5'b11111;1:font5x7=5'b00001;2:font5x7=5'b00010;3:font5x7=5'b00100;4:font5x7=5'b01000;5:font5x7=5'b01000;6:font5x7=5'b01000;default:;endcase
+                "8": case(row) 0:font5x7=5'b01110;1:font5x7=5'b10001;2:font5x7=5'b10001;3:font5x7=5'b01110;4:font5x7=5'b10001;5:font5x7=5'b10001;6:font5x7=5'b01110;default:;endcase
+                "9": case(row) 0:font5x7=5'b01110;1:font5x7=5'b10001;2:font5x7=5'b10001;3:font5x7=5'b01111;4:font5x7=5'b00001;5:font5x7=5'b00001;6:font5x7=5'b01110;default:;endcase
+                "A": case(row) 0:font5x7=5'b01110;1:font5x7=5'b10001;2:font5x7=5'b10001;3:font5x7=5'b11111;4:font5x7=5'b10001;5:font5x7=5'b10001;6:font5x7=5'b10001;default:;endcase
+                "B": case(row) 0:font5x7=5'b11110;1:font5x7=5'b10001;2:font5x7=5'b10001;3:font5x7=5'b11110;4:font5x7=5'b10001;5:font5x7=5'b10001;6:font5x7=5'b11110;default:;endcase
+                "C": case(row) 0:font5x7=5'b01111;1:font5x7=5'b10000;2:font5x7=5'b10000;3:font5x7=5'b10000;4:font5x7=5'b10000;5:font5x7=5'b10000;6:font5x7=5'b01111;default:;endcase
+                "D": case(row) 0:font5x7=5'b11110;1:font5x7=5'b10001;2:font5x7=5'b10001;3:font5x7=5'b10001;4:font5x7=5'b10001;5:font5x7=5'b10001;6:font5x7=5'b11110;default:;endcase
+                "E": case(row) 0:font5x7=5'b11111;1:font5x7=5'b10000;2:font5x7=5'b10000;3:font5x7=5'b11110;4:font5x7=5'b10000;5:font5x7=5'b10000;6:font5x7=5'b11111;default:;endcase
+                "F": case(row) 0:font5x7=5'b11111;1:font5x7=5'b10000;2:font5x7=5'b10000;3:font5x7=5'b11110;4:font5x7=5'b10000;5:font5x7=5'b10000;6:font5x7=5'b10000;default:;endcase
+                "O": case(row) 0:font5x7=5'b01110;1:font5x7=5'b10001;2:font5x7=5'b10001;3:font5x7=5'b10001;4:font5x7=5'b10001;5:font5x7=5'b10001;6:font5x7=5'b01110;default:;endcase
+                "P": case(row) 0:font5x7=5'b11110;1:font5x7=5'b10001;2:font5x7=5'b10001;3:font5x7=5'b11110;4:font5x7=5'b10000;5:font5x7=5'b10000;6:font5x7=5'b10000;default:;endcase
+                "S": case(row) 0:font5x7=5'b01111;1:font5x7=5'b10000;2:font5x7=5'b10000;3:font5x7=5'b01110;4:font5x7=5'b00001;5:font5x7=5'b00001;6:font5x7=5'b11110;default:;endcase
+                "U": case(row) 0:font5x7=5'b10001;1:font5x7=5'b10001;2:font5x7=5'b10001;3:font5x7=5'b10001;4:font5x7=5'b10001;5:font5x7=5'b10001;6:font5x7=5'b01110;default:;endcase
+                default: font5x7 = 5'b00000;
+            endcase
+        end
+    endfunction
+
+    // A 16x16 cell makes all coordinate selection power-of-two based, keeping
+    // this overlay fast enough for the 74.25 MHz 720p pixel clock.
+    wire debug_text_area = (h_count >= 11'd16) && (h_count < 11'd208) &&
+                           (v_count >= 10'd64) && (v_count < 10'd384);
+    wire [10:0] debug_text_x = h_count - 11'd16;
+    wire [9:0]  debug_text_y = v_count - 10'd64;
+    wire [4:0] debug_line = debug_text_y[8:4];
+    wire [3:0] debug_column = debug_text_x[7:4];
+    wire [2:0] debug_font_x = debug_text_x[3:1];
+    wire [3:0] debug_font_y_wide = {1'b0, debug_text_y[3:1]};
+    wire [2:0] debug_font_y = debug_font_y_wide[2:0];
+    reg [7:0] debug_character;
+    reg [7:0] debug_apu_address;
+    reg [7:0] debug_apu_value;
+    reg       debug_is_apu_line;
+    always @* begin
+        debug_character = 8'h20;
+        debug_apu_address = 8'd0;
+        debug_apu_value = 8'd0;
+        debug_is_apu_line = 1'b0;
+        case (debug_line)
+            5'd0: case(debug_column) 0:debug_character="C";1:debug_character="P";2:debug_character="U";default:;endcase
+            5'd1: case(debug_column) 0:debug_character="P";1:debug_character="C";3:debug_character=hex_char(debug_pc_pixel[15:12]);4:debug_character=hex_char(debug_pc_pixel[11:8]);5:debug_character=hex_char(debug_pc_pixel[7:4]);6:debug_character=hex_char(debug_pc_pixel[3:0]);default:;endcase
+            5'd2: case(debug_column) 0:debug_character="S";1:debug_character="P";3:debug_character=hex_char(debug_sp_pixel[15:12]);4:debug_character=hex_char(debug_sp_pixel[11:8]);5:debug_character=hex_char(debug_sp_pixel[7:4]);6:debug_character=hex_char(debug_sp_pixel[3:0]);default:;endcase
+            5'd3: case(debug_column) 0:debug_character="A";1:debug_character="F";3:debug_character=hex_char(debug_af_pixel[15:12]);4:debug_character=hex_char(debug_af_pixel[11:8]);5:debug_character=hex_char(debug_af_pixel[7:4]);6:debug_character=hex_char(debug_af_pixel[3:0]);default:;endcase
+            5'd4: case(debug_column) 0:debug_character="B";1:debug_character="A";3:debug_character=hex_char(debug_bus_addr_pixel[15:12]);4:debug_character=hex_char(debug_bus_addr_pixel[11:8]);5:debug_character=hex_char(debug_bus_addr_pixel[7:4]);6:debug_character=hex_char(debug_bus_addr_pixel[3:0]);default:;endcase
+            5'd5: case(debug_column) 0:debug_character="D";1:debug_character="O";3:debug_character=hex_char(debug_bus_data_pixel[7:4]);4:debug_character=hex_char(debug_bus_data_pixel[3:0]);default:;endcase
+            5'd6: case(debug_column) 0:debug_character="A";1:debug_character="P";2:debug_character="U";default:;endcase
+            5'd7:  begin debug_is_apu_line=1'b1; debug_apu_address=8'h10; debug_apu_value=debug_apu_pixel[7:0]; end
+            5'd8:  begin debug_is_apu_line=1'b1; debug_apu_address=8'h12; debug_apu_value=debug_apu_pixel[15:8]; end
+            5'd9:  begin debug_is_apu_line=1'b1; debug_apu_address=8'h14; debug_apu_value=debug_apu_pixel[23:16]; end
+            5'd10: begin debug_is_apu_line=1'b1; debug_apu_address=8'h17; debug_apu_value=debug_apu_pixel[31:24]; end
+            5'd11: begin debug_is_apu_line=1'b1; debug_apu_address=8'h19; debug_apu_value=debug_apu_pixel[39:32]; end
+            5'd12: begin debug_is_apu_line=1'b1; debug_apu_address=8'h1a; debug_apu_value=debug_apu_pixel[47:40]; end
+            5'd13: begin debug_is_apu_line=1'b1; debug_apu_address=8'h1c; debug_apu_value=debug_apu_pixel[55:48]; end
+            5'd14: begin debug_is_apu_line=1'b1; debug_apu_address=8'h1e; debug_apu_value=debug_apu_pixel[63:56]; end
+            5'd15: begin debug_is_apu_line=1'b1; debug_apu_address=8'h21; debug_apu_value=debug_apu_pixel[71:64]; end
+            5'd16: begin debug_is_apu_line=1'b1; debug_apu_address=8'h22; debug_apu_value=debug_apu_pixel[79:72]; end
+            5'd17: begin debug_is_apu_line=1'b1; debug_apu_address=8'h24; debug_apu_value=debug_apu_pixel[87:80]; end
+            5'd18: begin debug_is_apu_line=1'b1; debug_apu_address=8'h25; debug_apu_value=debug_apu_pixel[95:88]; end
+            5'd19: begin debug_is_apu_line=1'b1; debug_apu_address=8'h26; debug_apu_value=debug_apu_pixel[103:96]; end
+            default: ;
+        endcase
+        if (debug_is_apu_line) begin
+            case (debug_column)
+                0: debug_character = hex_char(debug_apu_address[7:4]);
+                1: debug_character = hex_char(debug_apu_address[3:0]);
+                3: debug_character = hex_char(debug_apu_value[7:4]);
+                4: debug_character = hex_char(debug_apu_value[3:0]);
+                default: debug_character = 8'h20;
+            endcase
+        end
+    end
+    reg [7:0] debug_character_d = 8'h20;
+    reg [2:0] debug_font_x_d = 3'd0;
+    reg [2:0] debug_font_y_d = 3'd0;
+    reg debug_text_cell_d = 1'b0;
+    reg debug_is_apu_line_pre_d = 1'b0;
+    wire [4:0] debug_glyph_d = font5x7(debug_character_d, debug_font_y_d);
+    wire debug_text_pixel = debug_text_cell_d &&
+                            debug_glyph_d[4 - debug_font_x_d];
+    reg debug_text_pixel_d = 1'b0;
+    reg debug_is_apu_line_d = 1'b0;
+    always @(posedge pixel_clk) begin
+        debug_character_d <= debug_character;
+        debug_font_x_d <= debug_font_x;
+        debug_font_y_d <= debug_font_y;
+        debug_text_cell_d <= debug_text_area && (debug_font_x < 3'd5) &&
+                             (debug_font_y_wide < 4'd7);
+        debug_is_apu_line_pre_d <= debug_is_apu_line;
+        debug_text_pixel_d <= debug_text_pixel;
+        debug_is_apu_line_d <= debug_is_apu_line_pre_d;
+    end
 
     reg game_region_d = 1'b0;
+    reg game_region_d2 = 1'b0;
     reg border_region_d = 1'b0;
+    reg border_region_d2 = 1'b0;
     reg status_heartbeat_d = 1'b0;
     reg status_cart_d = 1'b0;
     reg status_vsync_d = 1'b0;
@@ -456,7 +737,9 @@ module tang_primer_20k_dock_core_smoke_top (
         program_sync <= {program_sync[0], program_seen};
         lcd_on_sync <= {lcd_on_sync[0], lcd_on};
         game_region_d <= game_region;
+        game_region_d2 <= game_region_d;
         border_region_d <= border_region;
+        border_region_d2 <= border_region_d;
         status_heartbeat_d <= (h_count < 10'd16) && (v_count < 10'd8);
         status_cart_d <= (h_count >= 10'd20) && (h_count < 10'd36) &&
                          (v_count < 10'd8);
@@ -475,17 +758,19 @@ module tang_primer_20k_dock_core_smoke_top (
         hdmi_red = 8'h08;
         hdmi_green = 8'h0c;
         hdmi_blue = 8'h18;
-        if (game_region_d) begin
-            case (frame_pixel)
-                2'b00: begin hdmi_red = 8'hff; hdmi_green = 8'hff; hdmi_blue = 8'hff; end
-                2'b01: begin hdmi_red = 8'hbd; hdmi_green = 8'hbd; hdmi_blue = 8'hbd; end
-                2'b10: begin hdmi_red = 8'h63; hdmi_green = 8'h63; hdmi_blue = 8'h63; end
-                default: begin hdmi_red = 8'h00; hdmi_green = 8'h00; hdmi_blue = 8'h00; end
-            endcase
-        end else if (border_region_d) begin
+        if (game_region_d2) begin
+            hdmi_red = {frame_rgb555[4:0], frame_rgb555[4:2]};
+            hdmi_green = {frame_rgb555[9:5], frame_rgb555[9:7]};
+            hdmi_blue = {frame_rgb555[14:10], frame_rgb555[14:12]};
+        end else if (border_region_d2) begin
             hdmi_red = 8'h20;
             hdmi_green = 8'hd0;
             hdmi_blue = 8'hff;
+        end
+        if (debug_text_pixel_d) begin
+            hdmi_red = debug_is_apu_line_d ? 8'hff : 8'h60;
+            hdmi_green = 8'hff;
+            hdmi_blue = debug_is_apu_line_d ? 8'h40 : 8'hff;
         end
         if (status_heartbeat_d) begin
             hdmi_red = heartbeat_sync[1] ? 8'h00 : 8'h18;
@@ -510,24 +795,31 @@ module tang_primer_20k_dock_core_smoke_top (
         end
     end
 
-    // 25.2 MHz / 525 = exactly 48 kHz. The HDMI packet picker samples the
-    // latest synchronized APU value on each one-pixel-wide pulse.
-    reg [9:0] hdmi_audio_divider = 10'd0;
-    wire hdmi_audio_tick = (hdmi_audio_divider == 10'd524);
+    // Fractional divider: 74.25 MHz pixel clock to exactly 48 kHz average.
+    // The HDMI packet picker samples the latest synchronized APU value on
+    // each one-pixel-wide pulse.
+    reg [26:0] hdmi_audio_phase = 27'd0;
+    reg        hdmi_audio_tick = 1'b0;
     reg [15:0] hdmi_audio_l_meta = 16'd0;
     reg [15:0] hdmi_audio_l_sync = 16'd0;
     reg [15:0] hdmi_audio_r_meta = 16'd0;
     reg [15:0] hdmi_audio_r_sync = 16'd0;
     always @(posedge pixel_clk or posedge video_reset) begin
         if (video_reset) begin
-            hdmi_audio_divider <= 10'd0;
+            hdmi_audio_phase <= 27'd0;
+            hdmi_audio_tick <= 1'b0;
             hdmi_audio_l_meta <= 16'd0;
             hdmi_audio_l_sync <= 16'd0;
             hdmi_audio_r_meta <= 16'd0;
             hdmi_audio_r_sync <= 16'd0;
         end else begin
-            hdmi_audio_divider <= hdmi_audio_tick
-                ? 10'd0 : hdmi_audio_divider + 1'b1;
+            if (hdmi_audio_phase >= 27'd74202000) begin
+                hdmi_audio_phase <= hdmi_audio_phase + 27'd48000 - 27'd74250000;
+                hdmi_audio_tick <= 1'b1;
+            end else begin
+                hdmi_audio_phase <= hdmi_audio_phase + 27'd48000;
+                hdmi_audio_tick <= 1'b0;
+            end
             hdmi_audio_l_meta <= dac_left;
             hdmi_audio_l_sync <= hdmi_audio_l_meta;
             hdmi_audio_r_meta <= dac_right;
@@ -543,7 +835,7 @@ module tang_primer_20k_dock_core_smoke_top (
     wire [9:0] tmds_green;
     wire [9:0] tmds_red;
     hdmi_packetizer #(
-        .VIDEO_ID_CODE(1),
+        .VIDEO_ID_CODE(4),
         .DVI_OUTPUT(1'b0),
         .VIDEO_REFRESH_RATE(60.0),
         .AUDIO_RATE(48000),
@@ -558,7 +850,9 @@ module tang_primer_20k_dock_core_smoke_top (
         .audio_sample_word(hdmi_audio_sample),
         .tmds_symbol_b(tmds_blue),
         .tmds_symbol_g(tmds_green),
-        .tmds_symbol_r(tmds_red)
+        .tmds_symbol_r(tmds_red),
+        .cx(h_count),
+        .cy(v_count)
     );
     tmds_serializer u_ser_b (
         .pixel_clk(pixel_clk), .serial_clk(serial_clk), .reset(video_reset),
@@ -579,7 +873,7 @@ module tang_primer_20k_dock_core_smoke_top (
 
     wire unused = &{1'b0, cart_addr, cart_a15, cart_wr, cart_write_data,
                     lcd_clkena, lcd_data, lcd_data_gb, lcd_mode, lcd_on,
-                    frame_write_readback};
+                    frame_rgb555};
 endmodule
 
 // Dock audio DAC (PT8211-compatible, 16-bit stereo, MSB first).

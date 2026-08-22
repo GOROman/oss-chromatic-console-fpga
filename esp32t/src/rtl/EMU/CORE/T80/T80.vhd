@@ -126,6 +126,9 @@ entity T80 is
 		IntE            : out std_logic;
 		Stop            : out 	 std_logic;
 		isGBC           : in  std_logic := '0'; -- Gameboy Color
+		DEBUG_PC        : out std_logic_vector(15 downto 0);
+		DEBUG_SP        : out std_logic_vector(15 downto 0);
+		DEBUG_AF        : out std_logic_vector(15 downto 0);
 		-- savestates              
 		SaveStateBus_Din  : in  std_logic_vector(BUS_buswidth-1 downto 0);
 		SaveStateBus_Adr  : in  std_logic_vector(BUS_busadr-1 downto 0);
@@ -278,6 +281,9 @@ architecture rtl of T80 is
 	signal SS_4_BACK : std_logic_vector(REG_SAVESTATE_T80_4.upper downto REG_SAVESTATE_T80_4.lower);
 
 begin
+	DEBUG_PC <= std_logic_vector(PC);
+	DEBUG_SP <= std_logic_vector(SP);
+	DEBUG_AF <= ACC & F;
 
 	iREG_SAVESTATE_T80_1 : entity work.eReg_Savestate generic map ( REG_SAVESTATE_T80_1 ) port map (CLK_n, SaveStateBus_Din, SaveStateBus_Adr, SaveStateBus_wren, SaveStateBus_rst, reg_wired_or(1), SS_1_BACK, SS_1);  
 	iREG_SAVESTATE_T80_2 : entity work.eReg_Savestate generic map ( REG_SAVESTATE_T80_2 ) port map (CLK_n, SaveStateBus_Din, SaveStateBus_Adr, SaveStateBus_wren, SaveStateBus_rst, reg_wired_or(2), SS_2_BACK, SS_2);  

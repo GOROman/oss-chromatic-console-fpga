@@ -7,6 +7,16 @@ IO_PORT "clk_27mhz" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 IO_LOC "key_n" T10;
 IO_PORT "key_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 
+// Tang Primer 20K core-board buttons S1-S4, active-low, bank 4 at 1.5 V.
+IO_LOC "key_s1_n" T3;
+IO_LOC "key_s2_n" T2;
+IO_LOC "key_s3_n" D7;
+IO_LOC "key_s4_n" C7;
+IO_PORT "key_s1_n" IO_TYPE=LVCMOS15;
+IO_PORT "key_s2_n" IO_TYPE=LVCMOS15;
+IO_PORT "key_s3_n" IO_TYPE=LVCMOS15;
+IO_PORT "key_s4_n" IO_TYPE=LVCMOS15;
+
 IO_LOC "led_n[0]" L16;
 IO_LOC "led_n[1]" L14;
 IO_LOC "led_n[2]" N14;

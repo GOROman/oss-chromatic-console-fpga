@@ -21,7 +21,11 @@ module tmds_channel
 
 logic signed [4:0] acc = 5'sd0;
 
-logic [8:0] q_m;
+logic [8:0] q_m = 9'd0;
+logic [8:0] q_m_next;
+logic [3:0] data_island_data_d = 4'd0;
+logic [1:0] control_data_d = 2'd0;
+logic [2:0] mode_d = 3'd0;
 logic [9:0] q_out;
 logic [9:0] video_coding;
 assign video_coding = q_out;
@@ -29,21 +33,49 @@ assign video_coding = q_out;
 logic [3:0] N1D;
 logic signed [4:0] N1q_m07;
 logic signed [4:0] N0q_m07;
+logic [1:0] N1q_pair0;
+logic [1:0] N1q_pair1;
+logic [1:0] N1q_pair2;
+logic [1:0] N1q_pair3;
+logic [2:0] N1q_half0;
+logic [2:0] N1q_half1;
+always_comb begin
+    N1D = video_data[0] + video_data[1] + video_data[2] + video_data[3] +
+          video_data[4] + video_data[5] + video_data[6] + video_data[7];
+    if (N1D > 4'd4 || (N1D == 4'd4 && video_data[0] == 1'd0)) begin
+        q_m_next[0] = video_data[0];
+        for (i = 0; i < 7; i++)
+            q_m_next[i + 1] = q_m_next[i] ~^ video_data[i + 1];
+        q_m_next[8] = 1'b0;
+    end else begin
+        q_m_next[0] = video_data[0];
+        for (i = 0; i < 7; i++)
+            q_m_next[i + 1] = q_m_next[i] ^ video_data[i + 1];
+        q_m_next[8] = 1'b1;
+    end
+end
+
+// Break the long video-data-to-TMDS path at the transition-minimized word.
+// Mode and auxiliary inputs are delayed by the same pixel so every symbol
+// remains aligned.
+always_ff @(posedge clk_pixel) begin
+    q_m <= q_m_next;
+    data_island_data_d <= data_island_data;
+    control_data_d <= control_data;
+    mode_d <= mode;
+end
+
 always_comb
 begin
-    N1D = video_data[0] + video_data[1] + video_data[2] + video_data[3] + video_data[4] + video_data[5] + video_data[6] + video_data[7];
-    case(q_m[0] + q_m[1] + q_m[2] + q_m[3] + q_m[4] + q_m[5] + q_m[6] + q_m[7])
-        4'b0000: N1q_m07 = 5'sd0;
-        4'b0001: N1q_m07 = 5'sd1;
-        4'b0010: N1q_m07 = 5'sd2;
-        4'b0011: N1q_m07 = 5'sd3;
-        4'b0100: N1q_m07 = 5'sd4;
-        4'b0101: N1q_m07 = 5'sd5;
-        4'b0110: N1q_m07 = 5'sd6;
-        4'b0111: N1q_m07 = 5'sd7;
-        4'b1000: N1q_m07 = 5'sd8;
-        default: N1q_m07 = 5'sd0;
-    endcase
+    // Balanced population-count tree keeps this half of the encoder within
+    // the 74.25 MHz pixel period on GW2A-18.
+    N1q_pair0 = q_m[0] + q_m[1];
+    N1q_pair1 = q_m[2] + q_m[3];
+    N1q_pair2 = q_m[4] + q_m[5];
+    N1q_pair3 = q_m[6] + q_m[7];
+    N1q_half0 = N1q_pair0 + N1q_pair1;
+    N1q_half1 = N1q_pair2 + N1q_pair3;
+    N1q_m07 = $signed({1'b0, N1q_half0}) + $signed({1'b0, N1q_half1});
     N0q_m07 = 5'sd8 - N1q_m07;
 end
 
@@ -53,20 +85,6 @@ integer i;
 
 always_comb
 begin
-    if (N1D > 4'd4 || (N1D == 4'd4 && video_data[0] == 1'd0))
-    begin
-        q_m[0] = video_data[0];
-        for(i = 0; i < 7; i++)
-            q_m[i + 1] = q_m[i] ~^ video_data[i + 1];
-        q_m[8] = 1'b0;
-    end
-    else
-    begin
-        q_m[0] = video_data[0];
-        for(i = 0; i < 7; i++)
-            q_m[i + 1] = q_m[i] ^ video_data[i + 1];
-        q_m[8] = 1'b1;
-    end
     if (acc == 5'sd0 || (N1q_m07 == N0q_m07))
     begin
         if (q_m[8])
@@ -95,13 +113,13 @@ begin
     end
 end
 
-always_ff @(posedge clk_pixel) acc <= mode != 3'd1 ? 5'sd0 : acc + acc_add;
+always_ff @(posedge clk_pixel) acc <= mode_d != 3'd1 ? 5'sd0 : acc + acc_add;
 
 // See Section 5.4.2
 logic [9:0] control_coding;
 always_comb
 begin
-    unique case(control_data)
+    unique case(control_data_d)
         2'b00: control_coding = 10'b1101010100;
         2'b01: control_coding = 10'b0010101011;
         2'b10: control_coding = 10'b0101010100;
@@ -113,7 +131,7 @@ end
 logic [9:0] terc4_coding;
 always_comb
 begin
-    unique case(data_island_data)
+    unique case(data_island_data_d)
         4'b0000 : terc4_coding = 10'b1010011100;
         4'b0001 : terc4_coding = 10'b1001100011;
         4'b0010 : terc4_coding = 10'b1011100100;
@@ -148,16 +166,16 @@ generate
     if (CN == 1 || CN == 2)
         assign data_guard_band = 10'b0100110011;
     else
-        assign data_guard_band = control_data == 2'b00 ? 10'b1010001110
-            : control_data == 2'b01 ? 10'b1001110001
-            : control_data == 2'b10 ? 10'b0101100011
+        assign data_guard_band = control_data_d == 2'b00 ? 10'b1010001110
+            : control_data_d == 2'b01 ? 10'b1001110001
+            : control_data_d == 2'b10 ? 10'b0101100011
             : 10'b1011000011;
 endgenerate
 
 // Apply selected mode.
 always @(posedge clk_pixel)
 begin
-    case (mode)
+    case (mode_d)
         3'd0: tmds <= control_coding;
         3'd1: tmds <= video_coding;
         3'd2: tmds <= video_guard_band;

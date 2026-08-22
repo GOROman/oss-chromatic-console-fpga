@@ -107,6 +107,9 @@ entity GBse is
 		DI                : in     std_logic_vector(7 downto 0);
 		DO                : out    std_logic_vector(7 downto 0);
 		isGBC             : in     std_logic; -- Gameboy Color
+		DEBUG_PC          : out    std_logic_vector(15 downto 0);
+		DEBUG_SP          : out    std_logic_vector(15 downto 0);
+		DEBUG_AF          : out    std_logic_vector(15 downto 0);
 		-- savestates              
 		SaveStateBus_Din  : in     std_logic_vector(BUS_buswidth-1 downto 0);
 		SaveStateBus_Adr  : in     std_logic_vector(BUS_busadr-1 downto 0);
@@ -158,7 +161,7 @@ begin
 		SaveStateBus_Dout <= wired_or;
 	end process;
 
-	u0 : T80
+	u0 : entity work.T80
 		generic map
 	(
 			Mode      => 3,
@@ -196,6 +199,9 @@ begin
 			TS         => TState,
 			IntCycle_n => IntCycle_n,
 			isGBC      => isGBC,
+			DEBUG_PC   => DEBUG_PC,
+			DEBUG_SP   => DEBUG_SP,
+			DEBUG_AF   => DEBUG_AF,
 			-- savestates
 			SaveStateBus_Din  => SaveStateBus_Din, 
 			SaveStateBus_Adr  => SaveStateBus_Adr, 

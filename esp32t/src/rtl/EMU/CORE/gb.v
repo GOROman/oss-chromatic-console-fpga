@@ -20,7 +20,8 @@
 //
 
 module gb #(
-    parameter SKIP_BOOT = 1'b0
+    parameter SKIP_BOOT = 1'b0,
+    parameter USE_GOWIN_BSRAM = 1'b0
 ) (
    input reset,
    
@@ -72,6 +73,14 @@ module gb #(
     // audio
     output [15:0] audio_l,
     output [15:0] audio_r,
+
+    // Read-only debug snapshot signals for development video overlays.
+    output [15:0] debug_cpu_pc,
+    output [15:0] debug_cpu_sp,
+    output [15:0] debug_cpu_af,
+    output [15:0] debug_cpu_bus_addr,
+    output [7:0]  debug_cpu_bus_data,
+    output [103:0] debug_apu_regs,
 
     // Megaduck?
     input megaduck,
@@ -356,7 +365,11 @@ reg reset_r  = 1;
 
 //sync reset with clock
 always  @ (posedge clk_sys) begin
-    if(ce)
+    // Assert reset even when the board wrapper has stopped CE. Deassertion
+    // remains CE-synchronous so the emulated machine resumes cleanly.
+    if(reset)
+        reset_r <= 1'b1;
+    else if(ce)
         reset_r <= reset;
 end
 
@@ -400,8 +413,11 @@ GBse cpu (
    .TSTATE2           (TSTATE2),
    .TSTATE3           (TSTATE3),
    .TSTATE4           (TSTATE4),
-    .STOP              ( cpu_stop        ),
-    .isGBC             ( isGBC           ),
+   .STOP              ( cpu_stop        ),
+   .isGBC             ( isGBC           ),
+   .DEBUG_PC          ( debug_cpu_pc    ),
+   .DEBUG_SP          ( debug_cpu_sp    ),
+   .DEBUG_AF          ( debug_cpu_af    ),
    // savestates
    .SaveStateBus_Din  (SaveStateBus_Din ), 
    .SaveStateBus_Adr  (SaveStateBus_Adr ),
@@ -478,6 +494,64 @@ end
 
 wire audio_rd = !cpu_rd_n && sel_audio;
 wire audio_wr = !cpu_wr_n_edge && sel_audio;
+
+assign debug_cpu_bus_addr = cpu_addr;
+assign debug_cpu_bus_data = cpu_do;
+
+reg [7:0] debug_nr10;
+reg [7:0] debug_nr12;
+reg [7:0] debug_nr14;
+reg [7:0] debug_nr22;
+reg [7:0] debug_nr24;
+reg [7:0] debug_nr30;
+reg [7:0] debug_nr32;
+reg [7:0] debug_nr34;
+reg [7:0] debug_nr42;
+reg [7:0] debug_nr43;
+reg [7:0] debug_nr50;
+reg [7:0] debug_nr51;
+reg [7:0] debug_nr52;
+
+assign debug_apu_regs = {
+    debug_nr52, debug_nr51, debug_nr50, debug_nr43, debug_nr42,
+    debug_nr34, debug_nr32, debug_nr30, debug_nr24, debug_nr22,
+    debug_nr14, debug_nr12, debug_nr10
+};
+
+always @(posedge clk_sys) begin
+    if (reset_ss) begin
+        debug_nr10 <= 8'd0;
+        debug_nr12 <= 8'd0;
+        debug_nr14 <= 8'd0;
+        debug_nr22 <= 8'd0;
+        debug_nr24 <= 8'd0;
+        debug_nr30 <= 8'd0;
+        debug_nr32 <= 8'd0;
+        debug_nr34 <= 8'd0;
+        debug_nr42 <= 8'd0;
+        debug_nr43 <= 8'd0;
+        debug_nr50 <= 8'd0;
+        debug_nr51 <= 8'd0;
+        debug_nr52 <= 8'd0;
+    end else if (audio_wr) begin
+        case (cpu_addr[7:0])
+            8'h10: debug_nr10 <= cpu_do;
+            8'h12: debug_nr12 <= cpu_do;
+            8'h14: debug_nr14 <= cpu_do;
+            8'h17: debug_nr22 <= cpu_do;
+            8'h19: debug_nr24 <= cpu_do;
+            8'h1a: debug_nr30 <= cpu_do;
+            8'h1c: debug_nr32 <= cpu_do;
+            8'h1e: debug_nr34 <= cpu_do;
+            8'h21: debug_nr42 <= cpu_do;
+            8'h22: debug_nr43 <= cpu_do;
+            8'h24: debug_nr50 <= cpu_do;
+            8'h25: debug_nr51 <= cpu_do;
+            8'h26: debug_nr52 <= cpu_do;
+            default: ;
+        endcase
+    end
+end
 
 gbc_snd audio (
     .clk                ( clk_sys           ),
@@ -878,6 +952,23 @@ wire [12:0] vram_addr = video_rd?video_addr:(hdma_rd&&isGBC)?hdma_target_addr[12
 
 wire [7:0] Savestate_RAMReadData_VRAM0, Savestate_RAMReadData_VRAM1;
 
+generate
+if (USE_GOWIN_BSRAM) begin : g_vram0_gowin
+gowin_dpb_8 #(.ADDR_WIDTH(13)) vram0 (
+    .clock_a   (clk_sys  ),
+    .ce_a      (ce_cpu),
+    .address_a (vram_addr),
+    .wren_a    (vram_wren),
+    .data_a    (vram_di  ),
+    .q_a       (vram_do  ),
+
+    .clock_b   (clk_sys),
+    .address_b (Savestate_RAMAddr[12:0]),
+    .wren_b    (Savestate_RAMRWrEn[1] & !Savestate_RAMAddr[13]),
+    .data_b    (Savestate_RAMWriteData),
+    .q_b       (Savestate_RAMReadData_VRAM0)
+);
+end else begin : g_vram0_generic
 dpramV #(13) vram0 (
     .clock_a   (clk_sys  ),
     .ce_a      (ce_cpu),
@@ -892,8 +983,27 @@ dpramV #(13) vram0 (
     .data_b    (Savestate_RAMWriteData),
     .q_b       (Savestate_RAMReadData_VRAM0)
 );
+end
+endgenerate
 
 //separate 8k for vbank1 for gbc because of BG reads
+generate
+if (USE_GOWIN_BSRAM) begin : g_vram1_gowin
+gowin_dpb_8 #(.ADDR_WIDTH(13)) vram1 (
+    .clock_a   (clk_sys   ),
+    .ce_a      (ce_cpu),
+    .address_a (vram_addr ),
+    .wren_a    (vram1_wren),
+    .data_a    (vram_di   ),
+    .q_a       (vram1_do  ),
+
+    .clock_b   (clk_sys),
+    .address_b (Savestate_RAMAddr[12:0]),
+    .wren_b    (Savestate_RAMRWrEn[1] & Savestate_RAMAddr[13]),
+    .data_b    (Savestate_RAMWriteData),
+    .q_b       (Savestate_RAMReadData_VRAM1)
+);
+end else begin : g_vram1_generic
 dpramV #(13) vram1 (
     .clock_a   (clk_sys   ),
     .ce_a      (ce_cpu),
@@ -908,6 +1018,8 @@ dpramV #(13) vram1 (
     .data_b    (Savestate_RAMWriteData),
     .q_b       (Savestate_RAMReadData_VRAM1)
 );
+end
+endgenerate
 
 assign Savestate_RAMReadData_VRAM = Savestate_RAMAddr[13] ? Savestate_RAMReadData_VRAM1 : Savestate_RAMReadData_VRAM0;
 
@@ -1002,6 +1114,23 @@ wire [2:0] wram_bank_o = (!wram_bank ? 3'd1 : wram_bank);
 wire [14:0] wram_addr = (wram_addr_i[12]) ? { wram_bank_o, wram_addr_i[11:0] }  // bank 1-7 $D000-DFFF
                                           : {        3'd0, wram_addr_i[11:0] }; // bank 0   $C000-CFFF
                               
+generate
+if (USE_GOWIN_BSRAM) begin : g_wram_gowin
+gowin_dpb_8 #(.ADDR_WIDTH(15)) wram (
+    .clock_a   (clk_sys),
+    .ce_a      (ce_cpu),
+    .address_a (wram_addr),
+    .wren_a    (wram_wren),
+    .data_a    (cpu_do),
+    .q_a       (wram_do),
+
+    .clock_b   (clk_sys),
+    .address_b (Savestate_RAMAddr[14:0]),
+    .wren_b    (Savestate_RAMRWrEn[0]),
+    .data_b    (Savestate_RAMWriteData),
+    .q_b       (Savestate_RAMReadData_WRAM)
+);
+end else begin : g_wram_generic
 dpramV #(15) wram ( 
     .clock_a   (clk_sys),
     .ce_a      (ce_cpu),
@@ -1016,6 +1145,8 @@ dpramV #(15) wram (
     .data_b    (Savestate_RAMWriteData),
     .q_b       (Savestate_RAMReadData_WRAM)
 );
+end
+endgenerate
 
 //GBC WRAM banking
 assign SS_Top_BACK[2:0] = wram_bank;
