@@ -311,7 +311,7 @@ module top #(parameter ISSIMU=0)
         .gSecondEna(secondEna),
         .gPercentEna(percentEna),
         .debug_system(debug_system),
-        .debug_system_on(1'b0),
+        .debug_system_on(1'b1),
 
         .hDrawOSD(hDrawOSD),
         .hGBNewLine(hGBNewLine),
@@ -427,9 +427,6 @@ module top #(parameter ISSIMU=0)
 
     wire [8:0] MCU_buttons;
 
-    wire BTN_MENU_ored = BTN_MENU & ~MCU_buttons[8]; // BTN_MENU is low active
-
-
     wire BTN_A_filtered;
     wire BTN_B_filtered;
     wire BTN_DPAD_DOWN_filtered;
@@ -447,6 +444,26 @@ module top #(parameter ISSIMU=0)
     button_debouncer debouncer_DPAD_UP   (gClk, BTN_DPAD_UP   , BTN_DPAD_UP_filtered   );
     button_debouncer debouncer_SEL       (gClk, BTN_SEL       , BTN_SEL_filtered       );
     button_debouncer debouncer_START     (gClk, BTN_START     , BTN_START_filtered     );
+
+    // The side MENU switch may be unavailable on repaired hardware.  Treat a
+    // debounced SELECT+START chord as one complete MENU press, and keep the
+    // chord latched until both buttons are released.  The latch prevents the
+    // remaining button during release from cancelling system_monitor's MENU
+    // edge detector.
+    reg menu_combo_latched = 1'b0;
+    always @(posedge gClk or negedge lock_o) begin
+        if (~lock_o)
+            menu_combo_latched <= 1'b0;
+        else if (~menu_combo_latched) begin
+            if (BTN_SEL_filtered && BTN_START_filtered)
+                menu_combo_latched <= 1'b1;
+        end else if (~BTN_SEL_filtered && ~BTN_START_filtered)
+            menu_combo_latched <= 1'b0;
+    end
+
+    wire BTN_MENU_ored = BTN_MENU & ~MCU_buttons[8] & ~menu_combo_latched;
+    wire BTN_SEL_game = (BTN_SEL_filtered & ~menu_combo_latched) | MCU_buttons[1];
+    wire BTN_START_game = (BTN_START_filtered & ~menu_combo_latched) | MCU_buttons[0];
 
     wire [63:0] paletteBGIn;
     wire [63:0] paletteOBJ0In;
@@ -476,8 +493,8 @@ module top #(parameter ISSIMU=0)
         .BTN_DPAD_RIGHT(BTN_DPAD_RIGHT_filtered | MCU_buttons[5]),
         .BTN_DPAD_UP(BTN_DPAD_UP_filtered | MCU_buttons[4]),
         .BTN_MENU(~BTN_MENU_ored),
-        .BTN_SEL(BTN_SEL_filtered | MCU_buttons[1]),
-        .BTN_START(BTN_START_filtered | MCU_buttons[0]),
+        .BTN_SEL(BTN_SEL_game),
+        .BTN_START(BTN_START_game),
         .MENU_CLOSED(menuDisabled & ~slideOutActive),
 
         .CART_A(CART_A),
@@ -691,8 +708,8 @@ module top #(parameter ISSIMU=0)
         .BTN_DPAD_RIGHT(BTN_DPAD_RIGHT_filtered),
         .BTN_DPAD_UP(BTN_DPAD_UP_filtered),
         .BTN_MENU(menu_gated),
-        .BTN_SEL(BTN_SEL_filtered),
-        .BTN_START(BTN_START_filtered),
+        .BTN_SEL(BTN_SEL_filtered & ~menu_combo_latched),
+        .BTN_START(BTN_START_filtered & ~menu_combo_latched),
         .menuDisabled(menuDisabled),
         .LCD_BACKLIGHT_INIT(LCD_BACKLIGHT_INIT),
         .LCD_INIT_DONE(LCD_INIT_DONE & ~boot_rom_enabled),
