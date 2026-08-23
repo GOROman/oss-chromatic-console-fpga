@@ -226,22 +226,18 @@ module msm6258_player (
                 start_sample(6'd63, sample_info(6'd63), 1'b1);
             end else if (trigger_kick && !trigger_kick_d) begin
                 start_sample(6'd0, sample_info(6'd0), 1'b1);
-            end else if (wait_kick && trigger_a_rise) begin
+            end else if (rhythm_hold && trigger_a_rise) begin
                 start_sample(6'd0, trigger_a_info, 1'b1);
-                wait_kick <= 1'b0;
-                event_index <= event_index + 1'b1;
-                event_ready <= 1'b0;
-            end else if (wait_snare && trigger_b_rise) begin
-                start_sample(6'd63, trigger_b_info, 1'b1);
                 wait_snare <= 1'b0;
+                wait_kick <= 1'b0;
                 event_index <= event_index + 1'b1;
                 event_ready <= 1'b0;
             end else if (!rhythm_hold && event_due) begin
                 case (event_kind)
                     2'd0: begin
                         if (event_value == 6'd63) begin
-                            if (trigger_b_rise) begin
-                                start_sample(6'd63, trigger_b_info, 1'b1);
+                            if (trigger_a_rise) begin
+                                start_sample(6'd0, trigger_a_info, 1'b1);
                                 event_index <= event_index + 1'b1;
                                 event_ready <= 1'b0;
                             end else begin

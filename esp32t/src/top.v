@@ -475,6 +475,18 @@ module top #(parameter ISSIMU=0)
     wire fm_playing;
     wire fm_stream_done;
     assign fm_restart = BTN_START_filtered | MCU_buttons[0];
+    wire fm_dpad_up = BTN_DPAD_UP_filtered &&
+                      !BTN_DPAD_RIGHT_filtered && !BTN_DPAD_LEFT_filtered &&
+                      !BTN_DPAD_DOWN_filtered;
+    wire fm_dpad_right = BTN_DPAD_RIGHT_filtered &&
+                         !BTN_DPAD_UP_filtered && !BTN_DPAD_LEFT_filtered &&
+                         !BTN_DPAD_DOWN_filtered;
+    wire fm_dpad_left = BTN_DPAD_LEFT_filtered &&
+                        !BTN_DPAD_UP_filtered && !BTN_DPAD_RIGHT_filtered &&
+                        !BTN_DPAD_DOWN_filtered;
+    wire fm_dpad_down = BTN_DPAD_DOWN_filtered &&
+                        !BTN_DPAD_UP_filtered && !BTN_DPAD_RIGHT_filtered &&
+                        !BTN_DPAD_LEFT_filtered;
     reg fm_sequence_paused;
     reg fm_select_d;
     always @(posedge gClk or negedge lock_o) begin
@@ -496,10 +508,10 @@ module top #(parameter ISSIMU=0)
         .sequence_paused(fm_sequence_paused),
         .trigger_a(BTN_A_filtered),
         .trigger_b(BTN_B_filtered),
-        .trigger_cymbal(BTN_DPAD_UP_filtered),
-        .trigger_hihat(BTN_DPAD_RIGHT_filtered),
-        .trigger_snare(BTN_DPAD_LEFT_filtered),
-        .trigger_kick(BTN_DPAD_DOWN_filtered),
+        .trigger_cymbal(fm_dpad_up),
+        .trigger_hihat(fm_dpad_right),
+        .trigger_snare(fm_dpad_left),
+        .trigger_kick(fm_dpad_down),
         .pcm_left(left),
         .pcm_right(right),
         .playing(fm_playing),
