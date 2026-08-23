@@ -37,6 +37,12 @@ module vid_system_top #(parameter ISSIMU=0)
     input               gPercentEna,
     input [31:0]        debug_system,
     input               debug_system_on,
+    input               ym_reg_write,
+    input [7:0]         ym_reg_addr,
+    input [7:0]         ym_reg_data,
+    input [31:0]        adpcm_debug_data,
+    input               adpcm_debug_active,
+    input               adpcm_debug_manual,
 
     output              hGBNewLine,
     output reg [22:0]   hGBAddress,
@@ -345,6 +351,71 @@ module vid_system_top #(parameter ISSIMU=0)
        .number        (debugNumber),
        .overlayActive (overlayActive_debug)
     ); 
+
+    // 16 x 16 YM2151 register-value view. Each 8 x 8 cell contains two
+    // 3 x 5 hexadecimal digits; the latest written register is highlighted.
+    reg [7:0] ym_registers [0:255];
+    reg [7:0] ym_last_addr;
+    integer ym_i;
+    initial begin
+        ym_last_addr = 8'd0;
+        for (ym_i = 0; ym_i < 256; ym_i = ym_i + 1)
+            ym_registers[ym_i] = 8'd0;
+    end
+    always @(posedge hClk) begin
+        if (ym_reg_write) begin
+            ym_registers[ym_reg_addr] <= ym_reg_data;
+            ym_last_addr <= ym_reg_addr;
+        end
+    end
+
+    wire [7:0] ym_y_offset = screenY - 8'd8;
+    wire ym_overlay_region = (screenX < 8'd128) &&
+                             (screenY >= 8'd8) && (screenY < 8'd136);
+    wire [7:0] ym_display_addr = {ym_y_offset[6:3], screenX[6:3]};
+    wire [7:0] ym_display_data = ym_registers[ym_display_addr];
+    wire [3:0] ym_display_nibble = screenX[2] ?
+                                   ym_display_data[3:0] : ym_display_data[7:4];
+    wire ym_overlay_pixel;
+    overlayDebug u_ym_overlay_digit
+    (
+       .screenX       (screenX[1:0]),
+       .screenY       (ym_y_offset[2:0]),
+       .number        (ym_display_nibble),
+       .overlayActive (ym_overlay_pixel)
+    );
+
+    // Right-side ADPCM status. The current source number is at the top;
+    // Axx (snare/cymbal) and Bxx (bass drum) are stacked underneath.
+    wire adpcm_current_region = (screenX >= 8'd152) &&
+                                 (screenY >= 8'd8) && (screenY < 8'd16);
+    wire adpcm_a_region = (screenX >= 8'd148) &&
+                           (screenY >= 8'd24) && (screenY < 8'd32);
+    wire adpcm_b_region = (screenX >= 8'd148) &&
+                           (screenY >= 8'd40) && (screenY < 8'd48);
+    wire adpcm_overlay_region = adpcm_current_region ||
+                                adpcm_a_region || adpcm_b_region;
+    wire [2:0] adpcm_overlay_y = adpcm_current_region ? screenY - 8'd8 :
+                                  adpcm_a_region ? screenY - 8'd24 :
+                                                    screenY - 8'd40;
+    wire [3:0] adpcm_debug_nibble = adpcm_current_region ?
+        (screenX < 8'd156 ? adpcm_debug_data[23:20] :
+                            adpcm_debug_data[19:16]) :
+        adpcm_a_region ?
+        (screenX < 8'd152 ? 4'hA :
+         screenX < 8'd156 ? adpcm_debug_data[15:12] :
+                            adpcm_debug_data[11:8]) :
+        (screenX < 8'd152 ? 4'hB :
+         screenX < 8'd156 ? adpcm_debug_data[7:4] :
+                            adpcm_debug_data[3:0]);
+    wire adpcm_overlay_pixel;
+    overlayDebug u_adpcm_overlay_digit
+    (
+       .screenX       (screenX[1:0]),
+       .screenY       (adpcm_overlay_y),
+       .number        (adpcm_debug_nibble),
+       .overlayActive (adpcm_overlay_pixel)
+    );
     
     
     wire osdTransparent = (hWrBurstQ2 == 16'hF81F) ? 1'd1 : 1'd0;
@@ -356,7 +427,18 @@ module vid_system_top #(parameter ISSIMU=0)
         overlayCrush  <= hDrawOSD & osdTransparent;
         
         if (~hDrawOSD) begin
-            if (debug_system_on && overlayActive_debug) begin
+            if (debug_system_on && ym_overlay_region) begin
+               overlayColor  <= ym_overlay_pixel ? {6'h00, 6'h00, 6'h00} :
+                                (ym_display_addr == ym_last_addr) ? {6'h00, 6'h3F, 6'h3F} :
+                                                                   {6'h30, 6'h30, 6'h30};
+               overlayActive <= 1'b1;
+            end else if (debug_system_on && adpcm_overlay_region) begin
+               overlayColor  <= adpcm_overlay_pixel ? {6'h00, 6'h00, 6'h00} :
+                                adpcm_debug_manual ? {6'h00, 6'h3F, 6'h3F} :
+                                adpcm_debug_active ? {6'h00, 6'h3F, 6'h00} :
+                                                      {6'h30, 6'h30, 6'h30};
+               overlayActive <= 1'b1;
+            end else if (debug_system_on && overlayActive_debug) begin
                overlayColor  <= {6'h00, 6'h00, 6'h00}; // black
                overlayActive <= 1'b1;
             end else if (debug_system_on && screenX <= 31 && screenY >= 136) begin

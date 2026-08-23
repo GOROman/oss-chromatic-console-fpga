@@ -14,7 +14,6 @@ set_option -bit_format bin
 set_option -bg_programming jtag_sspi_qsspi
 set_option -output_base_name evt1_x2_v07
 set_option -use_mspi_as_gpio 1
-add_file -type verilog  "src/board/evt1_x2/header.vh"
 add_file -type cst      "src/board/evt1_x2/evt1_x2.cst"
 add_file -type sdc      "src/board/evt1_x2/evt1_x2.sdc"
 #add_file -type gao      "src/psram.rao"
@@ -32,6 +31,8 @@ add_file -type sdc      "src/board/evt1_x2/evt1_x2.sdc"
 
 add_file -type verilog "src/rtl/USB/USBUVCUART/usbuvcuart_top.v"
 add_file -type verilog "src/rtl/USB/USBUVCUART/Gowin_PLL_UVC/Gowin_PLL_UVC.v"
+add_file -type verilog "src/rtl/USB/USBUVCUART/color_space_convertor/color_space_convertor.v"
+add_file -type verilog "src/rtl/USB/USBUVCUART/fifo_video/fifo_video.v"
 add_file -type verilog "src/rtl/USB/USBUVCUART/usb_video/usb_defs.v"
 add_file -type verilog "src/rtl/USB/USBUVCUART/usb_video/usb_descriptor_video.v"
 add_file -type verilog "src/rtl/USB/USBUVCUART/usb_video/uvc_defs.v"

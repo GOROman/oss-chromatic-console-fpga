@@ -30,17 +30,25 @@ module mem_system_top #(parameter ISSIMU=0)
     output              qMenuInit,
     output  [15:0]      hWrBurstQ,
     output  [15:0]      hWrBurstQ2,
+
+    input               aClk,
+    input               aReset,
+    input   [15:0]      aReadAddress,
+    input               aReadRequestToggle,
+    output  reg [7:0]   aReadData,
+    output  reg         aReadDoneToggle,
     
     output              BIST_failed,
     output              BIST_finished
 );
     
-    localparam RAMPORTCOUNT = 5;
+    localparam RAMPORTCOUNT = 6;
     localparam RAMPORT_BIST = 0;
     localparam RAMPORT_QSPI = 1;
     localparam RAMPORT_FBRD = 2;
     localparam RAMPORT_FBWR = 3;
     localparam RAMPORT_FBRDOSD = 4;
+    localparam RAMPORT_ADPCM = 5;
     
     typedef logic tRAMIn_request     [RAMPORTCOUNT];
     typedef logic tRAMIn_RnW         [RAMPORTCOUNT];
@@ -80,6 +88,75 @@ module mem_system_top #(parameter ISSIMU=0)
 
     assign RAMIn_RnW[RAMPORT_FBWR]          = 1'b0;
     assign RAMIn_burst_length[RAMPORT_FBWR] = 11'd320;
+
+    // ADPCM bytes are uploaded by the ESP32 at byte address 0x20000.
+    // PSRAM reads are 16-bit; the bridge selects the requested byte after
+    // crossing the request from the 8.388 MHz audio clock domain.
+    localparam [22:0] ADPCM_BASE_ADDRESS = 23'h20000;
+    assign RAMIn_RnW[RAMPORT_ADPCM] = 1'b1;
+    assign RAMIn_burst_length[RAMPORT_ADPCM] = 11'd2;
+    assign RAMIn_din[RAMPORT_ADPCM] = 16'd0;
+
+    reg [2:0] a_request_sync;
+    reg [15:0] a_address_sync1;
+    reg [15:0] a_address_sync2;
+    reg a_request_seen;
+    reg a_byte_select;
+    reg [7:0] a_data_x;
+    reg a_done_x;
+
+    always @(posedge xClk or posedge reset or posedge aReset) begin
+        if (reset || aReset) begin
+            a_request_sync <= 3'd0;
+            a_address_sync1 <= 16'd0;
+            a_address_sync2 <= 16'd0;
+            a_request_seen <= 1'b0;
+            a_byte_select <= 1'b0;
+            a_data_x <= 8'd0;
+            a_done_x <= 1'b0;
+            RAMIn_request[RAMPORT_ADPCM] <= 1'b0;
+            RAMIn_addr[RAMPORT_ADPCM] <= ADPCM_BASE_ADDRESS;
+        end else begin
+            a_request_sync <= {a_request_sync[1:0], aReadRequestToggle};
+            a_address_sync1 <= aReadAddress;
+            a_address_sync2 <= a_address_sync1;
+            RAMIn_request[RAMPORT_ADPCM] <= 1'b0;
+
+            if (a_request_sync[2] != a_request_seen) begin
+                a_request_seen <= a_request_sync[2];
+                a_byte_select <= a_address_sync2[0];
+                RAMIn_addr[RAMPORT_ADPCM] <= ADPCM_BASE_ADDRESS +
+                    {7'd0, a_address_sync2[15:1], 1'b0};
+                RAMIn_request[RAMPORT_ADPCM] <= 1'b1;
+            end
+
+            if (RAMOut_dout_valid[RAMPORT_ADPCM])
+                a_data_x <= a_byte_select ? RAM_dout[15:8] : RAM_dout[7:0];
+            if (RAMOut_done[RAMPORT_ADPCM])
+                a_done_x <= ~a_done_x;
+        end
+    end
+
+    reg [2:0] a_done_sync;
+    reg [7:0] a_data_sync1;
+    reg [7:0] a_data_sync2;
+    always @(posedge aClk or posedge reset or posedge aReset) begin
+        if (reset || aReset) begin
+            a_done_sync <= 3'd0;
+            a_data_sync1 <= 8'd0;
+            a_data_sync2 <= 8'd0;
+            aReadData <= 8'd0;
+            aReadDoneToggle <= 1'b0;
+        end else begin
+            a_done_sync <= {a_done_sync[1:0], a_done_x};
+            a_data_sync1 <= a_data_x;
+            a_data_sync2 <= a_data_sync1;
+            if (a_done_sync[2] != aReadDoneToggle) begin
+                aReadData <= a_data_sync2;
+                aReadDoneToggle <= a_done_sync[2];
+            end
+        end
+    end
 
     wire RAM_ready;
     wire [15:0] RAM_dout;    

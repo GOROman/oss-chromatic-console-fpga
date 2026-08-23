@@ -233,6 +233,29 @@ module top #(parameter ISSIMU=0)
     wire gb_lcd_on;
     wire gb_lcd_vsync;
     wire LCD_INIT_DONE;
+    reg memrst = 1'd0;
+    wire ym_reg_write;
+    wire [7:0] ym_reg_addr;
+    wire [7:0] ym_reg_data;
+    wire [31:0] adpcm_debug_data;
+    wire adpcm_debug_active;
+    wire adpcm_debug_manual;
+
+    // FM-player build: retain the Chromatic video pipeline, but replace the
+    // Game Boy core's LCD stream with the built-in test-pattern generator.
+    assign gb_lcd_mode[0] = 1'b0;
+    vid_tpg u_fm_video_tpg(
+        .hclk(hClk),
+        .reset(memrst),
+        .color_pixel(gb_lcd_data),
+        .vs(gb_lcd_vsync),
+        .hs(gb_lcd_mode[1]),
+        .valid(gb_lcd_clkena),
+        .hGBNewLine(),
+        .hGBAddress(),
+        .hGBWrite()
+    );
+    assign gb_lcd_on = 1'b1;
 
     wire              hGBNewLine;
     wire [22:0]       hGBAddress;
@@ -244,8 +267,6 @@ module top #(parameter ISSIMU=0)
     reg LCD_VSYNC_r1;
     always@(posedge gClk)
         LCD_VSYNC_r1 <= LCD_VSYNC;
-
-    reg memrst = 1'd0;
 
     reg LCD_EN1;
     reg LCD_EN0;
@@ -311,7 +332,13 @@ module top #(parameter ISSIMU=0)
         .gSecondEna(secondEna),
         .gPercentEna(percentEna),
         .debug_system(debug_system),
-        .debug_system_on(1'b0),
+        .debug_system_on(1'b1),
+        .ym_reg_write(ym_reg_write),
+        .ym_reg_addr(ym_reg_addr),
+        .ym_reg_data(ym_reg_data),
+        .adpcm_debug_data(adpcm_debug_data),
+        .adpcm_debug_active(adpcm_debug_active),
+        .adpcm_debug_manual(adpcm_debug_manual),
 
         .hDrawOSD(hDrawOSD),
         .hGBNewLine(hGBNewLine),
@@ -336,6 +363,11 @@ module top #(parameter ISSIMU=0)
     wire [15:0] left, right;
     wire [7:0]  volume;
     wire        hHeadphones;
+    wire [15:0] adpcm_read_address;
+    wire adpcm_read_request_toggle;
+    wire [7:0] adpcm_read_data;
+    wire adpcm_read_done_toggle;
+    wire fm_restart;
 
     aud_system_top u_aud_system_top(
         .gClk(gClk),
@@ -403,7 +435,13 @@ module top #(parameter ISSIMU=0)
         .hHsync(gb_lcd_mode[1]),
         .hVsync(gb_lcd_vsync),
         .hWrBurstQ(hWrBurstQ),
-        .hWrBurstQ2(hWrBurstQ2)
+        .hWrBurstQ2(hWrBurstQ2),
+        .aClk(gClk),
+        .aReset(~lock_o | fm_restart),
+        .aReadAddress(adpcm_read_address),
+        .aReadRequestToggle(adpcm_read_request_toggle),
+        .aReadData(adpcm_read_data),
+        .aReadDoneToggle(adpcm_read_done_toggle)
     );
 
     wire IR_RX_FILTER;
@@ -434,70 +472,72 @@ module top #(parameter ISSIMU=0)
     button_debouncer debouncer_SEL       (gClk, BTN_SEL       , BTN_SEL_filtered       );
     button_debouncer debouncer_START     (gClk, BTN_START     , BTN_START_filtered     );
 
+    wire fm_playing;
+    wire fm_stream_done;
+    assign fm_restart = BTN_START_filtered | MCU_buttons[0];
+    reg fm_sequence_paused;
+    reg fm_select_d;
+    always @(posedge gClk or negedge lock_o) begin
+        if (!lock_o) begin
+            fm_sequence_paused <= 1'b0;
+            fm_select_d <= 1'b0;
+        end else begin
+            fm_select_d <= BTN_SEL_filtered;
+            if (fm_restart)
+                fm_sequence_paused <= 1'b0;
+            else if (BTN_SEL_filtered && !fm_select_d)
+                fm_sequence_paused <= ~fm_sequence_paused;
+        end
+    end
+    chromatic_fm_player #(.CLK_HZ(8_388_608)) u_chromatic_fm_player(
+        .clk(gClk),
+        .rst_n(lock_o),
+        .restart(fm_restart),
+        .sequence_paused(fm_sequence_paused),
+        .trigger_a(BTN_A_filtered),
+        .trigger_b(BTN_B_filtered),
+        .trigger_cymbal(BTN_DPAD_UP_filtered),
+        .trigger_hihat(BTN_DPAD_RIGHT_filtered),
+        .trigger_snare(BTN_DPAD_LEFT_filtered),
+        .trigger_kick(BTN_DPAD_DOWN_filtered),
+        .pcm_left(left),
+        .pcm_right(right),
+        .playing(fm_playing),
+        .stream_done(fm_stream_done),
+        .adpcm_read_address(adpcm_read_address),
+        .adpcm_read_request_toggle(adpcm_read_request_toggle),
+        .adpcm_read_data(adpcm_read_data),
+        .adpcm_read_done_toggle(adpcm_read_done_toggle),
+        .adpcm_debug_data(adpcm_debug_data),
+        .adpcm_debug_active(adpcm_debug_active),
+        .adpcm_debug_manual(adpcm_debug_manual),
+        .ym_reg_write(ym_reg_write),
+        .ym_reg_addr(ym_reg_addr),
+        .ym_reg_data(ym_reg_data)
+    );
+
     wire [63:0] paletteBGIn;
     wire [63:0] paletteOBJ0In;
     wire [63:0] paletteOBJ1In;
-    wire gbc_mode;
-    wire [63:0] gpd;
+    wire gbc_mode = 1'b0;
+    wire [63:0] gpd = 64'd0;
 
-    emu_system_top u_emu_system_top(
-        .hclk(hClk),
-        .pclk(pClk),
-        .reset_n(~memrst),//lock_o),
-        .POWER_GOOD(~POWER_ON_FPGA),
-
-        .customPaletteEna(paletteBGIn[63]),
-        .paletteOff(system_control[12]),
-        .paletteBGIn(paletteBGIn),
-        .paletteOBJ0In(paletteOBJ0In),
-        .paletteOBJ1In(paletteOBJ1In),
-        .gbc_mode(gbc_mode),
-        .gpd(gpd),
-
-        .BTN_NODIAGONAL(system_control[11]),
-        .BTN_A(BTN_A_filtered | MCU_buttons[3]),
-        .BTN_B(BTN_B_filtered | MCU_buttons[2]),
-        .BTN_DPAD_DOWN(BTN_DPAD_DOWN_filtered | MCU_buttons[7]),
-        .BTN_DPAD_LEFT(BTN_DPAD_LEFT_filtered | MCU_buttons[6]),
-        .BTN_DPAD_RIGHT(BTN_DPAD_RIGHT_filtered | MCU_buttons[5]),
-        .BTN_DPAD_UP(BTN_DPAD_UP_filtered | MCU_buttons[4]),
-        .BTN_MENU(~BTN_MENU_ored),
-        .BTN_SEL(BTN_SEL_filtered | MCU_buttons[1]),
-        .BTN_START(BTN_START_filtered | MCU_buttons[0]),
-        .MENU_CLOSED(menuDisabled & ~slideOutActive),
-
-        .CART_A(CART_A),
-        .CART_CLK(CART_CLK),
-        .CART_CS(CART_CS),
-        .CART_D(CART_D),
-        .CART_RD(CART_RD),
-        .CART_RST(CART_RST),
-        .CART_WR(CART_WR),
-        .CART_DATA_DIR_E(CART_DATA_DIR_E),
-
-        .IR_RX(IR_RX),
-        .IR_LED(IR_LED),
-
-        .LINK_CLK(LINK_CLK),
-        .LINK_IN(LINK_IN),
-        .LINK_OUT(LINK_OUT),
-
-        .lcd_on_int(lcd_on_int),
-        .lcd_off_overwrite(lcd_off_overwrite),
-
-        .boot_rom_enabled(boot_rom_enabled),
-
-        // audio
-        .left(left),
-        .right(right),
-        // video
-        .LCD_INIT_DONE(LCD_INIT_DONE),
-        .gb_lcd_clkena(gb_lcd_clkena),
-        .gb_lcd_mode(gb_lcd_mode),
-        .gb_lcd_on(gb_lcd_on),
-        .gb_lcd_vsync(gb_lcd_vsync),
-        .gb_lcd_data(gb_lcd_data)
-    );
+    // Keep all cartridge and link pins inactive while the Game Boy core is
+    // absent. CART_DATA_DIR_E high leaves the data bus in input mode.
+    assign CART_A = 16'd0;
+    assign CART_CLK = 1'b0;
+    assign CART_CS = 1'b1;
+    assign CART_D = 8'hZZ;
+    assign CART_RD = 1'b1;
+    assign CART_RST = 1'bZ;
+    assign CART_WR = 1'b1;
+    assign CART_DATA_DIR_E = 1'b1;
+    assign IR_LED = 1'b0;
+    assign LINK_CLK = 1'bZ;
+    assign LINK_OUT = 1'b1;
+    assign lcd_on_int = 1'b1;
+    assign lcd_off_overwrite = 1'b0;
+    assign boot_rom_enabled = 1'b0;
 
     reg UART_TXD;
     wire UART_RXD;
