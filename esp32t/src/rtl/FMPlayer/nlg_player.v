@@ -4,6 +4,7 @@ module nlg_player (
     input  wire       opm_cen,
     input  wire       opm_cen_p1,
     input  wire       sequence_paused,
+    input  wire       advance_a,
     input  wire       ym_busy,
     input  wire       stream_valid,
     input  wire [7:0] stream_data,
@@ -27,6 +28,7 @@ module nlg_player (
     localparam S_CTC3     = 4'd9;
     localparam S_SKIP1    = 4'd10;
     localparam S_SKIP2    = 4'd11;
+    localparam S_BASS_WAIT= 4'd12;
 
     reg [3:0] state;
     reg [7:0] reg_addr;
@@ -36,6 +38,7 @@ module nlg_player (
     reg [23:0] tick_period;
     reg [31:0] seq_time;
     reg [31:0] deadline;
+    reg advance_a_d;
     assign sequence_frame = seq_time >> 6;
     assign stream_ready = !sequence_paused &&
                           (state == S_CMD || state == S_ADDR ||
@@ -55,12 +58,14 @@ module nlg_player (
             tick_period <= 24'd0;
             seq_time <= 32'd0;
             deadline <= 32'd0;
+            advance_a_d <= 1'b0;
             playing <= 1'b1;
         end else begin
             cs_n <= 1'b1;
             wr_n <= 1'b1;
+            advance_a_d <= advance_a;
             if (!sequence_paused) begin
-                if (opm_cen)
+                if (opm_cen && state != S_BASS_WAIT)
                     seq_time <= seq_time + 1'b1;
 
                 case (state)
@@ -83,8 +88,17 @@ module nlg_player (
                 end
                 S_DATA: if (stream_valid) begin
                     reg_data <= stream_data;
-                    state <= S_ADDR_WR;
+                    // YM2151 channel 0 carries the bass part in BOS15.
+                    // Stop before each operator key-on and require a fresh A
+                    // press before writing that key-on to JT51.
+                    if (reg_addr == 8'h08 && stream_data[2:0] == 3'd0 &&
+                        stream_data[6:3] != 4'd0)
+                        state <= S_BASS_WAIT;
+                    else
+                        state <= S_ADDR_WR;
                 end
+                S_BASS_WAIT: if (advance_a && !advance_a_d)
+                    state <= S_ADDR_WR;
                 S_ADDR_WR: begin
                     cs_n <= 1'b0;
                     wr_n <= 1'b0;

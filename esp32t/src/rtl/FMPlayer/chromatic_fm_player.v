@@ -105,10 +105,10 @@ module chromatic_fm_player #(
     wire [7:0] jt_dout;
     wire [31:0] sequence_frame;
     wire rhythm_hold;
-    wire sequence_hold = sequence_paused | rhythm_hold;
     nlg_player u_nlg_player(
         .clk(clk), .rst(core_rst), .opm_cen(opm_cen),
-        .opm_cen_p1(opm_cen_p1), .sequence_paused(sequence_hold),
+        .opm_cen_p1(opm_cen_p1), .sequence_paused(sequence_paused),
+        .advance_a(trigger_a),
         .ym_busy(jt_dout[7]),
         .stream_valid(stream_valid), .stream_data(stream_data),
         .stream_ready(stream_ready), .cs_n(jt_cs_n), .wr_n(jt_wr_n),

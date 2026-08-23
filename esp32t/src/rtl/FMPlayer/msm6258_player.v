@@ -89,8 +89,6 @@ module msm6258_player (
     reg trigger_hihat_d;
     reg trigger_snare_d;
     reg trigger_kick_d;
-    reg wait_snare;
-    reg wait_kick;
     reg [5:0] trigger_a_sample;
     reg [5:0] trigger_b_sample;
     reg [5:0] current_sample;
@@ -145,10 +143,7 @@ module msm6258_player (
                          2'b0, trigger_a_sample, 2'b0, trigger_b_sample};
     assign debug_active = active;
     assign debug_manual = manual_active;
-    assign rhythm_hold = wait_snare | wait_kick;
-
-    wire trigger_a_rise = trigger_a && !trigger_a_d;
-    wire trigger_b_rise = trigger_b && !trigger_b_d;
+    assign rhythm_hold = 1'b0;
 
     task start_sample;
         input [5:0] index;
@@ -184,8 +179,6 @@ module msm6258_player (
             trigger_hihat_d <= 1'b0;
             trigger_snare_d <= 1'b0;
             trigger_kick_d <= 1'b0;
-            wait_snare <= 1'b0;
-            wait_kick <= 1'b0;
             trigger_a_sample <= 6'd0;
             trigger_b_sample <= 6'd63;
             current_sample <= 6'd0;
@@ -226,36 +219,12 @@ module msm6258_player (
                 start_sample(6'd63, sample_info(6'd63), 1'b1);
             end else if (trigger_kick && !trigger_kick_d) begin
                 start_sample(6'd0, sample_info(6'd0), 1'b1);
-            end else if (rhythm_hold && trigger_a_rise) begin
-                start_sample(6'd0, trigger_a_info, 1'b1);
-                wait_snare <= 1'b0;
-                wait_kick <= 1'b0;
-                event_index <= event_index + 1'b1;
-                event_ready <= 1'b0;
-            end else if (!rhythm_hold && event_due) begin
+            end else if (event_due) begin
                 case (event_kind)
                     2'd0: begin
-                        if (event_value == 6'd63) begin
-                            if (trigger_a_rise) begin
-                                start_sample(6'd0, trigger_a_info, 1'b1);
-                                event_index <= event_index + 1'b1;
-                                event_ready <= 1'b0;
-                            end else begin
-                                wait_snare <= 1'b1;
-                            end
-                        end else if (event_value == 6'd0) begin
-                            if (trigger_a_rise) begin
-                                start_sample(6'd0, trigger_a_info, 1'b1);
-                                event_index <= event_index + 1'b1;
-                                event_ready <= 1'b0;
-                            end else begin
-                                wait_kick <= 1'b1;
-                            end
-                        end else begin
-                            start_sample(event_value, selected_info, 1'b0);
-                            event_index <= event_index + 1'b1;
-                            event_ready <= 1'b0;
-                        end
+                        start_sample(event_value, selected_info, 1'b0);
+                        event_index <= event_index + 1'b1;
+                        event_ready <= 1'b0;
                     end
                     2'd1: begin
                         event_index <= event_index + 1'b1;
