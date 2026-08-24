@@ -42,8 +42,31 @@
         <File path="src/rtl/EMU/CORE/videoBypass.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/EMU/audio_filter.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/EMU/cart.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/EMU/chromatic_fm_io.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/EMU/emu_system_top.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/EMU/iir_filter.sv" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_acc.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_csr_op.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_eg.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_exp2lin.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_exprom.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_kon.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_lfo.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_lin2exp.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_mmr.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_mod.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_noise.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_noise_lfsr.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_op.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_pg.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_phinc_rom.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_phrom.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_pm.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_reg.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_reg_ch.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_sh.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/FMPlayer/jt51/jt51_timers.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/USB/USBUVCUART/Gowin_PLL_UVC/Gowin_PLL_UVC.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/USB/USBUVCUART/color_space_convertor/color_space_convertor.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/USB/USBUVCUART/fifo_video/fifo_video.v" type="file.verilog" enable="1"/>

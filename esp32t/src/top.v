@@ -454,7 +454,6 @@ module top #(parameter ISSIMU=0)
         .gbc_mode(gbc_mode),
         .gpd(gpd),
 
-        .BTN_NODIAGONAL(system_control[11]),
         .BTN_A(BTN_A_filtered | MCU_buttons[3]),
         .BTN_B(BTN_B_filtered | MCU_buttons[2]),
         .BTN_DPAD_DOWN(BTN_DPAD_DOWN_filtered | MCU_buttons[7]),
@@ -500,9 +499,9 @@ module top #(parameter ISSIMU=0)
     );
 
     reg UART_TXD;
-    wire UART_RXD;
-    wire PHY_CLKOUT;
-    wire usblocked;
+    wire UART_RXD = 1'b1;
+    wire PHY_CLKOUT = gClk;
+    wire usblocked = 1'b1;
     always@(posedge PHY_CLKOUT or negedge usblocked)
     begin
         if(~usblocked)
@@ -516,8 +515,8 @@ module top #(parameter ISSIMU=0)
             ESP32_MCU_D4 <= UART_RXD;
         end
     end
-    wire UART_DTR;
-    wire UART_RTS;
+    wire UART_DTR = 1'b1;
+    wire UART_RTS = 1'b0;
     wire [1:0] DTRRTS = {UART_DTR, UART_RTS};
 
 
@@ -573,77 +572,12 @@ module top #(parameter ISSIMU=0)
     assign HDMI_CLK_P = gb_lcd_clkena;
     assign HDMI_CLK_N = hGBWrite;
 
-    reg hr1;
-    reg vr1;
-    reg he1;
-    reg [17:0] d1;
-
-    always@(posedge gClk or posedge memrst)
-    begin
-        if(memrst)
-        begin
-            hr1 <= 'd0;
-            vr1 <= 'd0;
-            he1 <= 'd0;
-            d1  <= 'd0;
-        end
-        else
-        begin
-            hr1 <= LCD_HSYNC;
-            vr1 <= LCD_VSYNC;
-            he1 <= LCD_ENABLE_UVC;
-            d1  <= LCD_DB_UVC;
-        end
-    end
-
-    reg [23:0] usbinitcnt;
-    reg usbrst = 1'd1;
-
-    // 8388607 = 1s
-    always@(posedge gClk or negedge lock_o)
-        if(~lock_o)
-        begin
-            usbinitcnt <= 'd0;
-            usbrst     <= 1'd1;
-        end
-        else
-            if(usbinitcnt < 8388607)
-            begin
-                usbinitcnt <= usbinitcnt + 1'd1;
-                usbrst <= 1'd1;
-            end
-            else
-                usbrst <= 1'd0;
-
-    usbuvcuart_top u_usb_top(
-        .CLK_24MHz(CLK_24MHz),
-        .ERST(usbrst),
-        .pClk(PHY_CLKOUT),
-        .usblocked(usblocked),
-        .hClk(gClk),
-
-        .UART_TXD(UART_RXD), // output
-        .UART_RXD(UART_TXD), // input
-        .E_UART_DTR(UART_DTR), // used for ESP32_EN
-        .E_UART_RTS(UART_RTS), // used for ESP32_IO0 (bootloader select)
-
-        .left(left),
-        .right(right),
-
-        .hLineValid(hr1),
-        .hEnable(he1),
-        .hFrameValid(vr1),
-        .hData(d1),
-        .debugs(debugs),
-        .playerNum({4'd0, system_control[7:4]}),
-        .usb_dxp_io(usb_dxp_io),
-        .usb_dxn_io(usb_dxn_io),
-        .usb_rxdp_i(usb_rxdp_i),
-        .usb_rxdn_i(usb_rxdn_i),
-        .usb_pullup_en_o(usb_pullup_en_o),
-        .usb_term_dp_io(usb_term_dp_io),
-        .usb_term_dn_io(usb_term_dn_io)
-    );
+    // USB-UVC/UART/PHY intentionally removed for the HDMI-only build.
+    assign usb_pullup_en_o = 1'b0;
+    assign usb_dxp_io = 1'bz;
+    assign usb_dxn_io = 1'bz;
+    assign usb_term_dp_io = 1'bz;
+    assign usb_term_dn_io = 1'bz;
 
     wire [13:0] hAdcValue_r1;
     wire hAdcReq_ext;

@@ -71,6 +71,12 @@ module gb (
     output [15:0] audio_l,
     output [15:0] audio_r,
 
+    // Chromatic YM2151 expansion ($FF28-$FF2F)
+    output [2:0] fm_addr,
+    output [7:0] fm_wdata,
+    output       fm_wr,
+    input  [7:0] fm_rdata,
+
     // Megaduck?
     input megaduck,
 
@@ -182,7 +188,9 @@ wire sel_if   = cpu_addr == 16'hff0f;                // interupt flag
 wire sel_wram = (cpu_addr[15:14] == 2'b11) && (~&cpu_addr[13:9]); // 8k internal ram at $C000-DFFF. C000-DDFF mirrored to E000-FDFF
 wire sel_zpram = (cpu_addr[15:7] == 9'b111111111) && // 127 bytes zero pageram at $ff80
                      (cpu_addr != 16'hffff);
+wire sel_fm_ext = (cpu_addr[15:8] == 8'hff) && (cpu_addr[7:3] == 5'b00101); // $FF28-$FF2F
 wire sel_audio = (cpu_addr[15:8] == 8'hff) &&        // audio reg ff10 - ff3f and ff76/ff77 PCM12/PCM34 (undocumented registers)
+                    !sel_fm_ext &&
                     ((cpu_addr[7:5] == 3'b001) || (cpu_addr[7:4] == 4'b0001) || (cpu_addr[7:0] == 8'h76) || (cpu_addr[7:0] == 8'h77));
 
 wire sel_ext_bus = sel_rom | sel_cram | sel_wram;
@@ -325,6 +333,7 @@ wire [7:0] cpu_di =
         sel_timer?timer_do:     // timer registers
         sel_video_reg?video_do: // video registers
         (sel_video_oam&&oam_cpu_allow)?video_do: // video object attribute memory
+        sel_fm_ext?fm_rdata:                              // Chromatic YM2151 expansion
         sel_audio?audio_do:                                // audio registers
         sel_boot_rom?boot_do:                             // boot rom
         isGBC&sel_wram ? wram_do:                         // wram on GBC
@@ -367,6 +376,10 @@ always @(posedge clk_sys) begin
     else if (ce_cpu) old_cpu_wr_n <= cpu_wr_n;
 end
 assign cpu_wr_n_edge = ~(old_cpu_wr_n & ~cpu_wr_n);
+
+assign fm_addr  = cpu_addr[2:0];
+assign fm_wdata = cpu_do;
+assign fm_wr    = ce_cpu && sel_fm_ext && !cpu_wr_n_edge;
 
 
 wire genie_ovr;

@@ -15,7 +15,6 @@ module emu_system_top
     output              gbc_mode,
     output [63:0]       gpd,
     
-    input               BTN_NODIAGONAL,
     input               BTN_A,
     input               BTN_B,
     input               BTN_DPAD_DOWN,
@@ -104,17 +103,12 @@ module emu_system_top
         BTN_A_filtered <= &BTN_A_sr[SRSIZE-1:1];
         BTN_B_filtered <= &BTN_B_sr[SRSIZE-1:1];
         
-        if (BTN_NODIAGONAL) begin
-            BTN_DPAD_DOWN_filtered_dir  <= BTN_DPAD_DOWN_filtered  & ~BTN_DPAD_UP_filtered & ~BTN_DPAD_LEFT_filtered_dir & ~BTN_DPAD_RIGHT_filtered_dir;
-            BTN_DPAD_UP_filtered_dir    <= BTN_DPAD_UP_filtered    & ~BTN_DPAD_DOWN_filtered & ~BTN_DPAD_LEFT_filtered_dir & ~BTN_DPAD_RIGHT_filtered_dir;
-            BTN_DPAD_LEFT_filtered_dir  <= BTN_DPAD_LEFT_filtered  & ~BTN_DPAD_RIGHT_filtered & ~BTN_DPAD_UP_filtered_dir & ~BTN_DPAD_DOWN_filtered_dir;
-            BTN_DPAD_RIGHT_filtered_dir <= BTN_DPAD_RIGHT_filtered & ~BTN_DPAD_LEFT_filtered & ~BTN_DPAD_UP_filtered_dir & ~BTN_DPAD_DOWN_filtered_dir;
-        end else begin
-            BTN_DPAD_DOWN_filtered_dir  <= BTN_DPAD_DOWN_filtered  & ~BTN_DPAD_UP_filtered;
-            BTN_DPAD_UP_filtered_dir    <= BTN_DPAD_UP_filtered    & ~BTN_DPAD_DOWN_filtered;
-            BTN_DPAD_LEFT_filtered_dir  <= BTN_DPAD_LEFT_filtered  & ~BTN_DPAD_RIGHT_filtered;
-            BTN_DPAD_RIGHT_filtered_dir <= BTN_DPAD_RIGHT_filtered & ~BTN_DPAD_LEFT_filtered;
-        end
+        // KANTAN uses all eight directions. Opposing directions remain
+        // mutually exclusive, while orthogonal pairs are always accepted.
+        BTN_DPAD_DOWN_filtered_dir  <= BTN_DPAD_DOWN_filtered  & ~BTN_DPAD_UP_filtered;
+        BTN_DPAD_UP_filtered_dir    <= BTN_DPAD_UP_filtered    & ~BTN_DPAD_DOWN_filtered;
+        BTN_DPAD_LEFT_filtered_dir  <= BTN_DPAD_LEFT_filtered  & ~BTN_DPAD_RIGHT_filtered;
+        BTN_DPAD_RIGHT_filtered_dir <= BTN_DPAD_RIGHT_filtered & ~BTN_DPAD_LEFT_filtered;
         
     end
 
@@ -285,6 +279,18 @@ module emu_system_top
 
     wire [15:0] snd_l;  
     wire [15:0] snd_r;  
+    wire [2:0] fm_addr;
+    wire [7:0] fm_wdata;
+    wire fm_wr;
+    wire [7:0] fm_rdata;
+    wire gb_audio_enable;
+    wire ym_audio_enable;
+    wire signed [15:0] fm_l;
+    wire signed [15:0] fm_r;
+    wire signed [15:0] adpcm_pcm;
+    wire adpcm_busy;
+    wire adpcm_ready;
+    wire adpcm_audio_enable;
 
     gb u_gb(
         .reset(gbreset),
@@ -335,6 +341,10 @@ module emu_system_top
         // audio
         .audio_l(snd_l),
         .audio_r(snd_r),
+        .fm_addr(fm_addr),
+        .fm_wdata(fm_wdata),
+        .fm_wr(fm_wr),
+        .fm_rdata(fm_rdata),
 
         // Megaduck?
         .megaduck(1'd0),
@@ -403,14 +413,44 @@ module emu_system_top
         .rewind_on(1'd0),
         .rewind_active(1'd0)
     );
+
+    chromatic_fm_io u_chromatic_fm_io (
+        .clk(hclk),
+        .reset(gbreset),
+        .mmio_addr(fm_addr),
+        .mmio_wdata(fm_wdata),
+        .mmio_wr(fm_wr),
+        .mmio_rdata(fm_rdata),
+        .gb_audio_enable(gb_audio_enable),
+        .ym_audio_enable(ym_audio_enable),
+        .pcm_left(fm_l),
+        .pcm_right(fm_r),
+        .adpcm_pcm(adpcm_pcm),
+        .adpcm_busy(adpcm_busy),
+        .adpcm_ready(adpcm_ready),
+        .adpcm_audio_enable(adpcm_audio_enable)
+    );
+
+    wire signed [16:0] mixed_l =
+        (gb_audio_enable ? $signed({snd_l[15], snd_l}) : 17'sd0) +
+        (ym_audio_enable ? $signed({fm_l[15], fm_l}) : 17'sd0) +
+        (adpcm_audio_enable ? $signed({adpcm_pcm[15], adpcm_pcm}) : 17'sd0);
+    wire signed [16:0] mixed_r =
+        (gb_audio_enable ? $signed({snd_r[15], snd_r}) : 17'sd0) +
+        (ym_audio_enable ? $signed({fm_r[15], fm_r}) : 17'sd0) +
+        (adpcm_audio_enable ? $signed({adpcm_pcm[15], adpcm_pcm}) : 17'sd0);
+    wire [15:0] mixed_l_clipped = mixed_l > 17'sd32767 ? 16'h7FFF :
+                                  mixed_l < -17'sd32768 ? 16'h8000 : mixed_l[15:0];
+    wire [15:0] mixed_r_clipped = mixed_r > 17'sd32767 ? 16'h7FFF :
+                                  mixed_r < -17'sd32768 ? 16'h8000 : mixed_r[15:0];
     
     audio_filter u_audio_filter
     (
        .reset    (~reset_n),
        .clk      (hclk),
 
-       .core_l   (snd_l),
-       .core_r   (snd_r),
+       .core_l   (mixed_l_clipped),
+       .core_r   (mixed_r_clipped),
 
        .filter_l (left),
        .filter_r (right)
