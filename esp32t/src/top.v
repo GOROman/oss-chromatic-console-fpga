@@ -440,68 +440,58 @@ module top #(parameter ISSIMU=0)
     wire gbc_mode;
     wire [63:0] gpd;
 
-    emu_system_top u_emu_system_top(
-        .hclk(hClk),
-        .pclk(pClk),
-        .reset_n(~memrst),//lock_o),
-        .POWER_GOOD(~POWER_ON_FPGA),
+    assign gbc_mode = 1'b0;
+    assign gpd = 64'd0;
+    assign boot_rom_enabled = 1'b0;
+    assign lcd_on_int = gb_lcd_on;
+    assign lcd_off_overwrite = 1'b0;
 
-        .customPaletteEna(paletteBGIn[63]),
-        .paletteOff(system_control[12]),
-        .paletteBGIn(paletteBGIn),
-        .paletteOBJ0In(paletteOBJ0In),
-        .paletteOBJ1In(paletteOBJ1In),
-        .gbc_mode(gbc_mode),
-        .gpd(gpd),
+    // The NES image is internal; the Game Boy cartridge and link interfaces
+    // remain electrically inactive in this build.
+    assign CART_A = 16'd0;
+    assign CART_CLK = 1'b0;
+    assign CART_CS = 1'b1;
+    assign CART_D = 8'hzz;
+    assign CART_RD = 1'b1;
+    assign CART_RST = 1'bz;
+    assign CART_WR = 1'b1;
+    assign CART_DATA_DIR_E = 1'b0;
+    assign IR_LED = 1'b0;
+    assign LINK_CLK = 1'bz;
+    assign LINK_OUT = 1'b1;
 
-        .BTN_A(BTN_A_filtered | MCU_buttons[3]),
-        .BTN_B(BTN_B_filtered | MCU_buttons[2]),
-        .BTN_DPAD_DOWN(BTN_DPAD_DOWN_filtered | MCU_buttons[7]),
-        .BTN_DPAD_LEFT(BTN_DPAD_LEFT_filtered | MCU_buttons[6]),
-        .BTN_DPAD_RIGHT(BTN_DPAD_RIGHT_filtered | MCU_buttons[5]),
-        .BTN_DPAD_UP(BTN_DPAD_UP_filtered | MCU_buttons[4]),
-        .BTN_MENU(~BTN_MENU_ored),
-        .BTN_SEL(BTN_SEL_filtered | MCU_buttons[1]),
-        .BTN_START(BTN_START_filtered | MCU_buttons[0]),
-        .MENU_CLOSED(menuDisabled & ~slideOutActive),
-
-        .CART_A(CART_A),
-        .CART_CLK(CART_CLK),
-        .CART_CS(CART_CS),
-        .CART_D(CART_D),
-        .CART_RD(CART_RD),
-        .CART_RST(CART_RST),
-        .CART_WR(CART_WR),
-        .CART_DATA_DIR_E(CART_DATA_DIR_E),
-
-        .IR_RX(IR_RX),
-        .IR_LED(IR_LED),
-
-        .LINK_CLK(LINK_CLK),
-        .LINK_IN(LINK_IN),
-        .LINK_OUT(LINK_OUT),
-
-        .lcd_on_int(lcd_on_int),
-        .lcd_off_overwrite(lcd_off_overwrite),
-
-        .boot_rom_enabled(boot_rom_enabled),
-
-        // audio
-        .left(left),
-        .right(right),
-        // video
-        .LCD_INIT_DONE(LCD_INIT_DONE),
-        .gb_lcd_clkena(gb_lcd_clkena),
-        .gb_lcd_mode(gb_lcd_mode),
-        .gb_lcd_on(gb_lcd_on),
-        .gb_lcd_vsync(gb_lcd_vsync),
-        .gb_lcd_data(gb_lcd_data)
+    wire nes_uvc_valid;
+    wire [17:0] nes_uvc_data;
+    wire nes_uvc_line_valid;
+    wire nes_uvc_frame_valid;
+    chromatic_nes_top u_chromatic_nes_top (
+        .clk(hClk),
+        .reset_n(~memrst),
+        .lcd_ready(LCD_INIT_DONE),
+        .btn_a(BTN_A_filtered | MCU_buttons[3]),
+        .btn_b(BTN_B_filtered | MCU_buttons[2]),
+        .btn_down(BTN_DPAD_DOWN_filtered | MCU_buttons[7]),
+        .btn_left(BTN_DPAD_LEFT_filtered | MCU_buttons[6]),
+        .btn_right(BTN_DPAD_RIGHT_filtered | MCU_buttons[5]),
+        .btn_up(BTN_DPAD_UP_filtered | MCU_buttons[4]),
+        .btn_select(BTN_SEL_filtered | MCU_buttons[1]),
+        .btn_start(BTN_START_filtered | MCU_buttons[0]),
+        .audio_left(left),
+        .audio_right(right),
+        .pixel_valid(gb_lcd_clkena),
+        .pixel_data(gb_lcd_data),
+        .lcd_mode(gb_lcd_mode),
+        .lcd_on(gb_lcd_on),
+        .lcd_vsync(gb_lcd_vsync),
+        .uvc_valid(nes_uvc_valid), .uvc_data(nes_uvc_data),
+        .uvc_line_valid(nes_uvc_line_valid),
+        .uvc_frame_valid(nes_uvc_frame_valid)
     );
 
     reg UART_TXD;
-    wire UART_RXD = 1'b1;
-    wire PHY_CLKOUT = gClk;
-    wire usblocked = 1'b1;
+    wire UART_RXD;
+    wire PHY_CLKOUT;
+    wire usblocked;
     always@(posedge PHY_CLKOUT or negedge usblocked)
     begin
         if(~usblocked)
@@ -515,8 +505,8 @@ module top #(parameter ISSIMU=0)
             ESP32_MCU_D4 <= UART_RXD;
         end
     end
-    wire UART_DTR = 1'b1;
-    wire UART_RTS = 1'b0;
+    wire UART_DTR;
+    wire UART_RTS;
     wire [1:0] DTRRTS = {UART_DTR, UART_RTS};
 
 
@@ -572,12 +562,51 @@ module top #(parameter ISSIMU=0)
     assign HDMI_CLK_P = gb_lcd_clkena;
     assign HDMI_CLK_N = hGBWrite;
 
-    // USB-UVC/UART/PHY intentionally removed for the HDMI-only build.
-    assign usb_pullup_en_o = 1'b0;
-    assign usb_dxp_io = 1'bz;
-    assign usb_dxn_io = 1'bz;
-    assign usb_term_dp_io = 1'bz;
-    assign usb_term_dn_io = 1'bz;
+    reg hr1;
+    reg vr1;
+    reg he1;
+    reg [17:0] d1;
+    always@(posedge gClk or posedge memrst) begin
+        if(memrst) begin
+            hr1 <= 0;
+            vr1 <= 0;
+            he1 <= 0;
+            d1  <= 0;
+        end else begin
+            hr1 <= LCD_HSYNC;
+            vr1 <= LCD_VSYNC;
+            he1 <= LCD_ENABLE_UVC;
+            d1  <= LCD_DB_UVC;
+        end
+    end
+
+    reg [23:0] usbinitcnt;
+    reg usbrst = 1'b1;
+    always@(posedge gClk or negedge lock_o)
+        if(~lock_o) begin
+            usbinitcnt <= 0;
+            usbrst <= 1'b1;
+        end else if(usbinitcnt < 24'd8388607) begin
+            usbinitcnt <= usbinitcnt + 1'b1;
+            usbrst <= 1'b1;
+        end else begin
+            usbrst <= 1'b0;
+        end
+
+    usbuvcuart_top u_usb_top(
+        .CLK_24MHz(CLK_24MHz), .ERST(usbrst),
+        .pClk(PHY_CLKOUT), .usblocked(usblocked), .hClk(hClk),
+        .UART_TXD(UART_RXD), .UART_RXD(UART_TXD),
+        .E_UART_DTR(UART_DTR), .E_UART_RTS(UART_RTS),
+        .left(left), .right(right),
+        .hLineValid(nes_uvc_line_valid), .hEnable(nes_uvc_valid),
+        .hFrameValid(nes_uvc_frame_valid), .hData(nes_uvc_data),
+        .debugs(debugs), .playerNum({4'd0, system_control[7:4]}),
+        .usb_dxp_io(usb_dxp_io), .usb_dxn_io(usb_dxn_io),
+        .usb_rxdp_i(usb_rxdp_i), .usb_rxdn_i(usb_rxdn_i),
+        .usb_pullup_en_o(usb_pullup_en_o),
+        .usb_term_dp_io(usb_term_dp_io), .usb_term_dn_io(usb_term_dn_io)
+    );
 
     wire [13:0] hAdcValue_r1;
     wire hAdcReq_ext;

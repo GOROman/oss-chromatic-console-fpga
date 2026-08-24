@@ -66,6 +66,29 @@ When modifying the RTL design, please also update the 14-bit FPGA version within
 
 This will ensure you can always using the [ModRetro Update Tool](https://modretro.com/pages/downloads#mrupdater) to restore your Chromatic to the latest official release.
 
+## Chromatic NES branch
+
+The `chromatic-nes` branch replaces the Game Boy core with an NTSC NES core.
+The first hardware milestone supports iNES Mapper 0 (NROM), including 16 or
+32 KiB PRG ROM, 8 KiB CHR ROM, horizontal/vertical mirroring, the Chromatic
+controls, LCD output, and APU audio.
+
+Convert a legally obtained Mapper 0 ROM before building:
+
+```bash
+python3 tools/nes_rom_convert.py path/to/game.nes
+```
+
+This writes FPGA memory initialization files under
+`esp32t/src/rtl/NES/rom/`. Run the normal Gowin build afterward. The bundled
+default image is a tiny original diagnostic program and contains no Nintendo
+game data. NES video is cropped from 256x240 to 240x216 and reduced by 2/3 to
+the Chromatic LCD's 160x144 native resolution.
+
+Current limitations: Mapper 0 only, NTSC only, no save RAM, no runtime ROM
+upload, and no Famicom expansion audio. Build success alone does not confirm
+LCD, controls, or audio on physical hardware.
+
 ## Issues
 Please submit all issues and bug reports through our [Contact Form](https://modretro.com/pages/contact).
 

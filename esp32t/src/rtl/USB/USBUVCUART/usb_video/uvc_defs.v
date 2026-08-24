@@ -59,8 +59,8 @@
 
 /* USB Video resolution */
 `define BITS_PER_PIXEL  8'd16
-`define WIDTH           16'd160
-`define HEIGHT          16'd144
+`define WIDTH           16'd256
+`define HEIGHT          16'd240
 
 /* Frame rate */
 `define FPS  60
