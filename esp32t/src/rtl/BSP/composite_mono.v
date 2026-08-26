@@ -114,9 +114,6 @@ module composite_mono (
     reg        freq_coarse_up_d;
     reg [22:0] freq_repeat_count;
     reg        freq_repeat_active;
-    reg        line_phase_toggle;
-    reg        frame_phase_toggle;
-    reg        line_phase_anchor;
 
     // Empirically color-locking subcarrier frequency on the target display.
     localparam [31:0] COLOR_INCREMENT_DEFAULT = 32'h369fd76a;
@@ -334,9 +331,6 @@ module composite_mono (
             freq_coarse_up_d   <= 1'b0;
             freq_repeat_count  <= 23'd0;
             freq_repeat_active <= 1'b0;
-            line_phase_toggle  <= 1'b0;
-            frame_phase_toggle <= 1'b0;
-            line_phase_anchor  <= 1'b0;
         end else begin
             freq_down_d <= freq_down;
             freq_up_d   <= freq_up;
@@ -400,11 +394,8 @@ module composite_mono (
             if (uvc_frame_valid && !frame_valid_d) begin
                 h_count <= 11'd0;
                 v_count <= V_TOTAL - 1;
-                frame_phase_toggle <= ~frame_phase_toggle;
             end else if (h_count == H_TOTAL - 1) begin
                 h_count <= 11'd0;
-                line_phase_toggle <= ~line_phase_toggle;
-                line_phase_anchor <= v_count[0];
                 if (v_count == V_TOTAL - 1)
                     v_count <= 9'd0;
                 else
@@ -453,52 +444,14 @@ module composite_mono (
     wire [8:0] fast_sigma_sum = {1'b0, sigma_acc[7:0]} +
                                 {1'b0, fast_dac_target};
     wire [31:0] fast_color_increment = color_increment >> 3;
-    // Toggle synchronizers cross the line/frame phase markers from clk to
-    // dac_clk without dropping an edge, then an edge is detected locally.
-    reg line_phase_sync_1;
-    reg line_phase_sync_2;
-    reg line_phase_sync_d;
-    reg frame_phase_sync_1;
-    reg frame_phase_sync_2;
-    reg frame_phase_sync_d;
-    reg line_anchor_sync_1;
-    reg line_anchor_sync_2;
     always @(posedge dac_clk or negedge reset_n) begin
         if (!reset_n) begin
             sigma_acc   <= 9'd0;
             fast_color_phase <= 32'd0;
-            line_phase_sync_1 <= 1'b0;
-            line_phase_sync_2 <= 1'b0;
-            line_phase_sync_d <= 1'b0;
-            frame_phase_sync_1 <= 1'b0;
-            frame_phase_sync_2 <= 1'b0;
-            frame_phase_sync_d <= 1'b0;
-            line_anchor_sync_1 <= 1'b0;
-            line_anchor_sync_2 <= 1'b0;
             level_black <= 1'b0;
             level_white <= 1'b0;
         end else begin
-            line_phase_sync_1 <= line_phase_toggle;
-            line_phase_sync_2 <= line_phase_sync_1;
-            line_phase_sync_d <= line_phase_sync_2;
-            frame_phase_sync_1 <= frame_phase_toggle;
-            frame_phase_sync_2 <= frame_phase_sync_1;
-            frame_phase_sync_d <= frame_phase_sync_2;
-            line_anchor_sync_1 <= line_phase_anchor;
-            line_anchor_sync_2 <= line_anchor_sync_1;
-
-            // Re-anchor to the line/frame boundary so accumulated phase
-            // error can never drift across a frame; free-run only while
-            // measuring the carrier directly.
-            if (carrier_test)
-                fast_color_phase <= fast_color_phase + fast_color_increment;
-            else if (frame_phase_sync_2 != frame_phase_sync_d)
-                fast_color_phase <= 32'd0;
-            else if (line_phase_sync_2 != line_phase_sync_d)
-                fast_color_phase <= line_anchor_sync_2 ?
-                                    32'd0 : 32'h80000000;
-            else
-                fast_color_phase <= fast_color_phase + fast_color_increment;
+            fast_color_phase <= fast_color_phase + fast_color_increment;
             sigma_acc   <= fast_sigma_sum;
             level_black <= 1'b0;
             // Hold A to expose a continuous carrier for precise measurement.
