@@ -1,94 +1,114 @@
-// Monochrome composite generator using the verified 80x72 framebuffer path.
+// Native 256x240 monochrome composite generator fed from the verified UVC
+// stream. Two line buffers decouple UVC burst timing from composite timing.
 // Pin 5 emits a high-rate delta-sigma stream through a 240-ohm resistor.
 module composite_mono (
-    input               clk,
-    input               reset_n,
-    input               pixel_valid,
-    input       [14:0]  pixel_rgb555,
-    input               frame_vsync,
-    output reg          level_black,
-    output reg          level_white
+    input              clk,
+    input              reset_n,
+    input              uvc_valid,
+    input      [17:0]  uvc_data,
+    input              uvc_line_valid,
+    input              uvc_frame_valid,
+    output reg         level_black,
+    output reg         level_white
 );
 
-    localparam integer SRC_WIDTH    = 160;
-    localparam integer STORE_WIDTH  = 80;
-    localparam integer STORE_HEIGHT = 72;
-    localparam integer STORE_PIXELS = STORE_WIDTH * STORE_HEIGHT;
     localparam integer H_TOTAL      = 1066;
     localparam integer H_SYNC_END   = 79;
     localparam integer H_ACTIVE_BEG = 160;
-    localparam integer H_ACTIVE_END = H_ACTIVE_BEG + (SRC_WIDTH * 5);
+    localparam integer H_ACTIVE_END = H_ACTIVE_BEG + 768;
     localparam integer V_TOTAL      = 262;
-    localparam integer V_SYNC_END   = 3;
-    localparam integer V_ACTIVE_BEG = 11;
-    localparam integer V_ACTIVE_END = V_ACTIVE_BEG + 240;
+    localparam integer V_SYNC_BEG   = 241;
+    localparam integer V_SYNC_END   = 244;
 
-    reg [1:0] frame_luma [0:STORE_PIXELS-1]
-        /* synthesis syn_ramstyle = "block_ram" */;
-    reg [14:0] capture_addr;
+    reg [1:0] line0 [0:255];
+    reg [1:0] line1 [0:255];
+    reg       capture_bank;
+    reg       ready_bank;
+    reg       display_bank;
     reg [7:0] capture_x;
     reg [7:0] capture_y;
-    reg vsync_d;
+    reg [7:0] ready_y;
+    reg [1:0] capture_phase;
+    reg       line_valid_d;
+    reg       frame_valid_d;
 
-    wire [4:0] capture_r = pixel_rgb555[14:10];
-    wire [4:0] capture_g = pixel_rgb555[9:5];
-    wire [4:0] capture_b = pixel_rgb555[4:0];
-    wire [8:0] capture_y_weighted =
+    wire [5:0] capture_r = uvc_data[17:12];
+    wire [5:0] capture_g = uvc_data[11:6];
+    wire [5:0] capture_b = uvc_data[5:0];
+    wire [9:0] capture_y_weighted =
         (capture_r * 4'd5) + (capture_g * 4'd9) + (capture_b * 3'd2);
-    wire [10:0] capture_y_scaled = capture_y_weighted * 2'd3;
-    wire [6:0] capture_luma = capture_y_scaled >> 4;
+    wire [5:0] capture_luma = capture_y_weighted >> 4;
+    wire [1:0] capture_level =
+        capture_luma < 6'd16 ? 2'd0 :
+        capture_luma < 6'd32 ? 2'd1 :
+        capture_luma < 6'd48 ? 2'd2 : 2'd3;
 
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
-            capture_addr <= 15'd0;
-            capture_x <= 8'd0;
-            capture_y <= 8'd0;
-            vsync_d <= 1'b0;
+            capture_bank  <= 1'b0;
+            ready_bank    <= 1'b0;
+            capture_x     <= 8'd0;
+            capture_y     <= 8'd0;
+            ready_y       <= 8'hff;
+            capture_phase <= 2'd0;
+            line_valid_d  <= 1'b0;
+            frame_valid_d <= 1'b0;
         end else begin
-            vsync_d <= frame_vsync;
-            if (frame_vsync && !vsync_d) begin
-                capture_addr <= 15'd0;
-                capture_x <= 8'd0;
-                capture_y <= 8'd0;
-            end else if (pixel_valid && capture_addr < STORE_PIXELS) begin
-                if (!capture_x[0] && !capture_y[0]) begin
-                    if (capture_luma < 7'd24)
-                        frame_luma[capture_addr] <= 2'd0;
-                    else if (capture_luma < 7'd47)
-                        frame_luma[capture_addr] <= 2'd1;
-                    else if (capture_luma < 7'd71)
-                        frame_luma[capture_addr] <= 2'd2;
+            line_valid_d  <= uvc_line_valid;
+            frame_valid_d <= uvc_frame_valid;
+
+            if (uvc_frame_valid && !frame_valid_d) begin
+                capture_bank  <= 1'b0;
+                capture_x     <= 8'd0;
+                capture_y     <= 8'd0;
+                ready_y       <= 8'hff;
+                capture_phase <= 2'd0;
+            end
+
+            if (uvc_line_valid && !line_valid_d) begin
+                capture_x     <= 8'd0;
+                capture_phase <= 2'd0;
+            end
+
+            if (uvc_valid && uvc_line_valid) begin
+                if (capture_phase == 2'd0) begin
+                    if (capture_bank)
+                        line1[capture_x] <= capture_level;
                     else
-                        frame_luma[capture_addr] <= 2'd3;
-                    capture_addr <= capture_addr + 1'd1;
+                        line0[capture_x] <= capture_level;
                 end
-                if (capture_x == SRC_WIDTH - 1) begin
-                    capture_x <= 8'd0;
-                    capture_y <= capture_y + 1'd1;
+
+                if (capture_phase == 2'd2) begin
+                    capture_phase <= 2'd0;
+                    if (capture_x != 8'hff)
+                        capture_x <= capture_x + 1'b1;
                 end else begin
-                    capture_x <= capture_x + 1'd1;
+                    capture_phase <= capture_phase + 1'b1;
                 end
+            end
+
+            if (!uvc_line_valid && line_valid_d) begin
+                ready_bank   <= capture_bank;
+                ready_y      <= capture_y;
+                capture_bank <= ~capture_bank;
+                if (capture_y != 8'd239)
+                    capture_y <= capture_y + 1'b1;
             end
         end
     end
 
     reg [10:0] h_count;
-    reg [8:0] v_count;
-    reg [1:0] read_luma;
-    reg [8:0] sigma_acc;
+    reg [8:0]  v_count;
+    reg [1:0]  read_luma;
+    reg [8:0]  sigma_acc;
 
-    wire in_vsync = v_count < V_SYNC_END;
     wire in_hsync = h_count < H_SYNC_END;
-    wire in_active =
-        v_count >= V_ACTIVE_BEG && v_count < V_ACTIVE_END &&
-        h_count >= H_ACTIVE_BEG && h_count < H_ACTIVE_END;
-    wire [10:0] active_x = h_count - H_ACTIVE_BEG;
-    wire [7:0] source_x = active_x / 5;
-    wire [8:0] active_y = v_count - V_ACTIVE_BEG;
-    wire [7:0] source_y = (active_y * 3) / 5;
-    wire [6:0] stored_x = source_x[7:1];
-    wire [6:0] stored_y = source_y[7:1];
-    wire [14:0] source_addr = (stored_y * STORE_WIDTH) + stored_x;
+    wire in_vsync = v_count >= V_SYNC_BEG && v_count < V_SYNC_END;
+    wire in_active = v_count < 9'd240 &&
+                     h_count >= H_ACTIVE_BEG && h_count < H_ACTIVE_END;
+    wire [9:0] active_x = h_count - H_ACTIVE_BEG;
+    wire [7:0] source_x = active_x / 3;
+    wire [1:0] buffered_luma = display_bank ? line1[source_x] : line0[source_x];
     wire [7:0] active_target = 8'd64 + ({6'd0, read_luma} * 8'd48);
     wire [7:0] video_target = in_active ? active_target : 8'd64;
     wire [8:0] sigma_sum = {1'b0, sigma_acc[7:0]} +
@@ -96,34 +116,43 @@ module composite_mono (
 
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
-            h_count <= 11'd0;
-            v_count <= 9'd0;
-            read_luma <= 2'd0;
-            sigma_acc <= 9'd0;
-            level_black <= 1'b0;
-            level_white <= 1'b0;
+            h_count      <= 11'd0;
+            v_count      <= 9'd0;
+            display_bank <= 1'b0;
+            read_luma    <= 2'd0;
+            sigma_acc    <= 9'd0;
+            level_black  <= 1'b0;
+            level_white  <= 1'b0;
         end else begin
-            if (h_count == H_TOTAL - 1) begin
+            // Start the composite frame one line before active video. The UVC
+            // preamble plus first-line burst completes during this lead line.
+            if (uvc_frame_valid && !frame_valid_d) begin
+                h_count <= 11'd0;
+                v_count <= V_TOTAL - 1;
+            end else if (h_count == H_TOTAL - 1) begin
                 h_count <= 11'd0;
                 if (v_count == V_TOTAL - 1)
                     v_count <= 9'd0;
                 else
-                    v_count <= v_count + 1'd1;
+                    v_count <= v_count + 1'b1;
             end else begin
-                h_count <= h_count + 1'd1;
+                h_count <= h_count + 1'b1;
             end
 
+            if (h_count == 11'd0 && ready_y == v_count[7:0])
+                display_bank <= ready_bank;
+
             if (in_active)
-                read_luma <= frame_luma[source_addr];
+                read_luma <= buffered_luma;
             else
                 read_luma <= 2'd0;
 
             level_black <= 1'b0;
-            if (in_vsync || in_hsync) begin
-                sigma_acc <= 9'd0;
+            if (in_hsync || in_vsync) begin
+                sigma_acc   <= 9'd0;
                 level_white <= 1'b0;
             end else begin
-                sigma_acc <= sigma_sum;
+                sigma_acc   <= sigma_sum;
                 level_white <= sigma_sum[8];
             end
         end

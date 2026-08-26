@@ -461,12 +461,17 @@ module top #(parameter ISSIMU=0)
     assign IR_LED = 1'b0;
     wire composite_black;
     wire composite_white;
+    wire nes_uvc_valid;
+    wire [17:0] nes_uvc_data;
+    wire nes_uvc_line_valid;
+    wire nes_uvc_frame_valid;
     composite_mono u_composite_mono (
         .clk(hClk),
         .reset_n(~memrst),
-        .pixel_valid(gb_lcd_clkena),
-        .pixel_rgb555(gb_lcd_data),
-        .frame_vsync(gb_lcd_vsync),
+        .uvc_valid(nes_uvc_valid),
+        .uvc_data(nes_uvc_data),
+        .uvc_line_valid(nes_uvc_line_valid),
+        .uvc_frame_valid(nes_uvc_frame_valid),
         .level_black(composite_black),
         .level_white(composite_white)
     );
@@ -493,10 +498,6 @@ module top #(parameter ISSIMU=0)
     assign LINK_CLK = composite_white;
     assign LINK_SD  = 1'bz;
 
-    wire nes_uvc_valid;
-    wire [17:0] nes_uvc_data;
-    wire nes_uvc_line_valid;
-    wire nes_uvc_frame_valid;
     chromatic_nes_top u_chromatic_nes_top (
         .clk(hClk),
         .reset_n(~memrst),
