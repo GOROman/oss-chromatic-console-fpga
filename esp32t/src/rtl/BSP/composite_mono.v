@@ -158,7 +158,9 @@ module composite_mono (
         active_sum > 11'sd240 ? 8'd240 : active_sum[7:0];
 
     wire in_burst = !in_vsync && h_count >= 11'd96 && h_count < 11'd138;
-    wire signed [8:0] burst_sum = 9'sd64 + (sub_sin * 4'sd4);
+    // SMPTE 170M defines burst as the 180-degree inversion of the
+    // reference subcarrier used by the I/Q modulation equations.
+    wire signed [8:0] burst_sum = 9'sd64 - (sub_cos * 4'sd4);
     wire [7:0] burst_target = burst_sum[7:0];
     wire [7:0] video_target =
         in_active ? active_target : (in_burst ? burst_target : 8'd64);
