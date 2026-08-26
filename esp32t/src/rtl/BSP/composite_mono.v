@@ -149,7 +149,9 @@ module composite_mono (
         ($signed({1'b0, active_b}) * 8'sd5);
     wire signed [14:0] chroma_mix =
         (active_i_raw * sub_cos) + (active_q_raw * sub_sin);
-    wire signed [9:0] chroma_level = chroma_mix >>> 5;
+    // Full-saturation chroma is about 1.5x the burst peak, matching the
+    // nominal NTSC relationship while retaining headroom for luma.
+    wire signed [9:0] chroma_level = chroma_mix >>> 4;
     wire signed [10:0] active_sum =
         11'sd64 + $signed({4'b0000, active_y_raw}) +
         $signed({6'b000000, active_y_raw[6:2]}) + chroma_level;
