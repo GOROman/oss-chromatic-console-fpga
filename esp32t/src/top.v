@@ -479,6 +479,7 @@ module top #(parameter ISSIMU=0)
         .freq_coarse_down(BTN_DPAD_DOWN_filtered | MCU_buttons[7]),
         .freq_coarse_up(BTN_DPAD_UP_filtered | MCU_buttons[4]),
         .freq_reset(BTN_B_filtered | MCU_buttons[2]),
+        .carrier_test(BTN_A_filtered | MCU_buttons[3]),
         .frequency_hz(composite_frequency_hz),
         .level_black(composite_black),
         .level_white(composite_white)

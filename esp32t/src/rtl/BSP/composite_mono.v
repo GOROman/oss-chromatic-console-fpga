@@ -14,6 +14,7 @@ module composite_mono (
     input              freq_coarse_down,
     input              freq_coarse_up,
     input              freq_reset,
+    input              carrier_test,
     output reg [22:0]  frequency_hz,
     output reg         level_black,
     output reg         level_white
@@ -104,7 +105,6 @@ module composite_mono (
     reg [8:0]  v_count;
     reg [8:0]  read_rgb;
     reg [8:0]  sigma_acc;
-    reg [31:0] color_phase;
     reg [31:0] fast_color_phase;
     reg [31:0] color_increment;
     reg        freq_down_d;
@@ -114,10 +114,10 @@ module composite_mono (
     reg [22:0] freq_repeat_count;
     reg        freq_repeat_active;
 
-    localparam [31:0] COLOR_INCREMENT_DEFAULT = 32'h37252e33;
+    localparam [31:0] COLOR_INCREMENT_DEFAULT = 32'h371b6e33;
     localparam [31:0] COLOR_INCREMENT_STEP    = 32'h00004000;
     localparam [31:0] COLOR_INCREMENT_COARSE  = 32'h0003e800;
-    localparam [22:0] COLOR_FREQUENCY_DEFAULT = 23'd3579545;
+    localparam [22:0] COLOR_FREQUENCY_DEFAULT = 23'd3577049;
     localparam [22:0] COLOR_FREQUENCY_STEP    = 23'd64;
     localparam [22:0] COLOR_FREQUENCY_COARSE  = 23'd1000;
     localparam [22:0] REPEAT_DELAY_TICKS      = 23'd5032199;
@@ -178,8 +178,6 @@ module composite_mono (
         end
     endfunction
 
-    wire signed [4:0] sub_sin = sin16(color_phase[31:28]);
-    wire signed [4:0] sub_cos = sin16(color_phase[31:28] + 4'd4);
     wire [2:0] active_r = read_rgb[8:6];
     wire [2:0] active_g = read_rgb[5:3];
     wire [2:0] active_b = read_rgb[2:0];
@@ -193,34 +191,13 @@ module composite_mono (
         ($signed({1'b0, active_r}) * 8'sd3) -
         ($signed({1'b0, active_g}) * 8'sd8) +
         ($signed({1'b0, active_b}) * 8'sd5);
-    wire signed [14:0] chroma_mix =
-        (active_i_raw * sub_cos) + (active_q_raw * sub_sin);
-    // Full-saturation chroma is about 1.5x the burst peak, matching the
-    // nominal NTSC relationship while retaining headroom for luma.
-    wire signed [9:0] chroma_level = chroma_mix >>> 4;
-    wire signed [10:0] active_sum =
-        11'sd64 + $signed({4'b0000, active_y_raw}) +
-        $signed({6'b000000, active_y_raw[6:2]}) + chroma_level;
-    wire [7:0] active_target =
-        active_sum < 11'sd16 ? 8'd16 :
-        active_sum > 11'sd240 ? 8'd240 : active_sum[7:0];
-
     wire in_burst = !in_vsync && h_count >= 11'd96 && h_count < 11'd138;
-    // SMPTE 170M defines burst as the 180-degree inversion of the
-    // reference subcarrier used by the I/Q modulation equations.
-    // Deliberately strong during color-lock bring-up; reduce after the
-    // receiver reliably exits its monochrome color-killer mode.
-    wire signed [8:0] burst_sum = 9'sd64 - (sub_cos * 5'sd8);
-    wire [7:0] burst_target = burst_sum[7:0];
-    wire [7:0] video_target =
-        in_active ? active_target : (in_burst ? burst_target : 8'd64);
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
             h_count      <= 11'd0;
             v_count      <= 9'd0;
             display_bank <= 1'b0;
             read_rgb     <= 9'd0;
-            color_phase  <= 32'd0;
             color_increment <= COLOR_INCREMENT_DEFAULT;
             frequency_hz <= COLOR_FREQUENCY_DEFAULT;
             freq_down_d  <= 1'b0;
@@ -305,17 +282,6 @@ module composite_mono (
             if (h_count == 11'd0 && ready_y == v_count[7:0])
                 display_bank <= ready_bank;
 
-            // 3.579545 MHz / 16.774000 MHz * 2^32, using the measured hClk.
-            // Re-anchor the
-            // subcarrier to alternating 0/180-degree line phases, matching
-            // NTSC's 227.5 color cycles per scanline despite integer clocks.
-            if (uvc_frame_valid && !frame_valid_d)
-                color_phase <= 32'd0;
-            else if (h_count == H_TOTAL - 1)
-                color_phase <= v_count[0] ? 32'd0 : 32'h80000000;
-            else
-                color_phase <= color_phase + color_increment;
-
             if (in_active)
                 read_rgb <= color_bar(source_x[7:5]);
             else
@@ -344,8 +310,6 @@ module composite_mono (
     wire [8:0] fast_sigma_sum = {1'b0, sigma_acc[7:0]} +
                                 {1'b0, fast_dac_target};
     wire [31:0] fast_color_increment = color_increment >> 3;
-    wire frequency_adjusting = freq_down || freq_up ||
-                               freq_coarse_down || freq_coarse_up;
     always @(posedge dac_clk or negedge reset_n) begin
         if (!reset_n) begin
             sigma_acc   <= 9'd0;
@@ -356,9 +320,9 @@ module composite_mono (
             fast_color_phase <= fast_color_phase + fast_color_increment;
             sigma_acc   <= fast_sigma_sum;
             level_black <= 1'b0;
-            // While tuning, expose a continuous carrier so a frequency
-            // counter can resolve fine steps; release restores composite.
-            level_white <= frequency_adjusting ? ~fast_sub_cos[4] :
+            // Hold A to expose a continuous carrier for precise measurement.
+            // Direction keys adjust frequency without hiding the picture.
+            level_white <= carrier_test ? ~fast_sub_cos[4] :
                            (in_burst ? ~fast_sub_cos[4] : fast_sigma_sum[8]);
         end
     end
