@@ -1,4 +1,4 @@
-// Native 256x240 monochrome composite generator fed from the verified UVC
+// Native 256x240 NTSC color composite generator fed from the verified UVC
 // stream. Two line buffers decouple UVC burst timing from composite timing.
 // Pin 5 emits a high-rate delta-sigma stream through a 240-ohm resistor.
 module composite_mono (
@@ -20,8 +20,8 @@ module composite_mono (
     localparam integer V_SYNC_BEG   = 241;
     localparam integer V_SYNC_END   = 244;
 
-    reg [1:0] line0 [0:255];
-    reg [1:0] line1 [0:255];
+    reg [5:0] line0 [0:255];
+    reg [5:0] line1 [0:255];
     reg       capture_bank;
     reg       ready_bank;
     reg       display_bank;
@@ -35,13 +35,9 @@ module composite_mono (
     wire [5:0] capture_r = uvc_data[17:12];
     wire [5:0] capture_g = uvc_data[11:6];
     wire [5:0] capture_b = uvc_data[5:0];
-    wire [9:0] capture_y_weighted =
-        (capture_r * 4'd5) + (capture_g * 4'd9) + (capture_b * 3'd2);
-    wire [5:0] capture_luma = capture_y_weighted >> 4;
-    wire [1:0] capture_level =
-        capture_luma < 6'd16 ? 2'd0 :
-        capture_luma < 6'd32 ? 2'd1 :
-        capture_luma < 6'd48 ? 2'd2 : 2'd3;
+    wire [5:0] capture_rgb222 = {
+        capture_r[5:4], capture_g[5:4], capture_b[5:4]
+    };
 
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
@@ -73,9 +69,9 @@ module composite_mono (
             if (uvc_valid && uvc_line_valid) begin
                 if (capture_phase == 2'd0) begin
                     if (capture_bank)
-                        line1[capture_x] <= capture_level;
+                        line1[capture_x] <= capture_rgb222;
                     else
-                        line0[capture_x] <= capture_level;
+                        line0[capture_x] <= capture_rgb222;
                 end
 
                 if (capture_phase == 2'd2) begin
@@ -99,8 +95,9 @@ module composite_mono (
 
     reg [10:0] h_count;
     reg [8:0]  v_count;
-    reg [1:0]  read_luma;
+    reg [5:0]  read_rgb;
     reg [8:0]  sigma_acc;
+    reg [31:0] color_phase;
 
     wire in_hsync = h_count < H_SYNC_END;
     wire in_vsync = v_count >= V_SYNC_BEG && v_count < V_SYNC_END;
@@ -108,9 +105,63 @@ module composite_mono (
                      h_count >= H_ACTIVE_BEG && h_count < H_ACTIVE_END;
     wire [9:0] active_x = h_count - H_ACTIVE_BEG;
     wire [7:0] source_x = active_x / 3;
-    wire [1:0] buffered_luma = display_bank ? line1[source_x] : line0[source_x];
-    wire [7:0] active_target = 8'd64 + ({6'd0, read_luma} * 8'd48);
-    wire [7:0] video_target = in_active ? active_target : 8'd64;
+    wire [5:0] buffered_rgb = display_bank ? line1[source_x] : line0[source_x];
+
+    // 16-step sine is sufficient at 16.777 MHz (4.69 samples/subcarrier).
+    function signed [4:0] sin16;
+        input [3:0] phase;
+        begin
+            case (phase)
+                4'h0: sin16 =  5'sd0;
+                4'h1: sin16 =  5'sd3;
+                4'h2: sin16 =  5'sd5;
+                4'h3: sin16 =  5'sd7;
+                4'h4: sin16 =  5'sd7;
+                4'h5: sin16 =  5'sd7;
+                4'h6: sin16 =  5'sd5;
+                4'h7: sin16 =  5'sd3;
+                4'h8: sin16 =  5'sd0;
+                4'h9: sin16 = -5'sd3;
+                4'ha: sin16 = -5'sd5;
+                4'hb: sin16 = -5'sd7;
+                4'hc: sin16 = -5'sd7;
+                4'hd: sin16 = -5'sd7;
+                4'he: sin16 = -5'sd5;
+                default: sin16 = -5'sd3;
+            endcase
+        end
+    endfunction
+
+    wire signed [4:0] sub_sin = sin16(color_phase[31:28]);
+    wire signed [4:0] sub_cos = sin16(color_phase[31:28] + 4'd4);
+    wire [1:0] active_r = read_rgb[5:4];
+    wire [1:0] active_g = read_rgb[3:2];
+    wire [1:0] active_b = read_rgb[1:0];
+    wire [5:0] active_y_raw =
+        (active_r * 4'd5) + (active_g * 4'd9) + (active_b * 3'd2);
+    wire signed [6:0] active_i_raw =
+        ($signed({1'b0, active_r}) * 7'sd10) -
+        ($signed({1'b0, active_g}) * 7'sd5) -
+        ($signed({1'b0, active_b}) * 7'sd5);
+    wire signed [6:0] active_q_raw =
+        ($signed({1'b0, active_r}) * 7'sd3) -
+        ($signed({1'b0, active_g}) * 7'sd8) +
+        ($signed({1'b0, active_b}) * 7'sd5);
+    wire signed [13:0] chroma_mix =
+        (active_i_raw * sub_cos) + (active_q_raw * sub_sin);
+    wire signed [9:0] chroma_level = chroma_mix >>> 4;
+    wire signed [10:0] active_sum =
+        11'sd64 + $signed({1'b0, active_y_raw, 1'b0}) +
+        $signed({4'b0000, active_y_raw}) + chroma_level;
+    wire [7:0] active_target =
+        active_sum < 11'sd16 ? 8'd16 :
+        active_sum > 11'sd240 ? 8'd240 : active_sum[7:0];
+
+    wire in_burst = !in_vsync && h_count >= 11'd96 && h_count < 11'd138;
+    wire signed [8:0] burst_sum = 9'sd64 + (sub_sin * 4'sd3);
+    wire [7:0] burst_target = burst_sum[7:0];
+    wire [7:0] video_target =
+        in_active ? active_target : (in_burst ? burst_target : 8'd64);
     wire [8:0] sigma_sum = {1'b0, sigma_acc[7:0]} +
                            {1'b0, video_target};
 
@@ -119,8 +170,9 @@ module composite_mono (
             h_count      <= 11'd0;
             v_count      <= 9'd0;
             display_bank <= 1'b0;
-            read_luma    <= 2'd0;
+            read_rgb     <= 6'd0;
             sigma_acc    <= 9'd0;
+            color_phase  <= 32'd0;
             level_black  <= 1'b0;
             level_white  <= 1'b0;
         end else begin
@@ -142,10 +194,13 @@ module composite_mono (
             if (h_count == 11'd0 && ready_y == v_count[7:0])
                 display_bank <= ready_bank;
 
+            // 3.579545 MHz / 16.777160 MHz * 2^32.
+            color_phase <= color_phase + 32'h369ea4f3;
+
             if (in_active)
-                read_luma <= buffered_luma;
+                read_rgb <= buffered_rgb;
             else
-                read_luma <= 2'd0;
+                read_rgb <= 6'd0;
 
             level_black <= 1'b0;
             if (in_hsync || in_vsync) begin
