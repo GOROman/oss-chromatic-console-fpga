@@ -194,8 +194,15 @@ module composite_mono (
             if (h_count == 11'd0 && ready_y == v_count[7:0])
                 display_bank <= ready_bank;
 
-            // 3.579545 MHz / 16.777160 MHz * 2^32.
-            color_phase <= color_phase + 32'h369ea4f3;
+            // 3.579545 MHz / 16.777160 MHz * 2^32. Re-anchor the
+            // subcarrier to alternating 0/180-degree line phases, matching
+            // NTSC's 227.5 color cycles per scanline despite integer clocks.
+            if (uvc_frame_valid && !frame_valid_d)
+                color_phase <= 32'd0;
+            else if (h_count == H_TOTAL - 1)
+                color_phase <= v_count[0] ? 32'd0 : 32'h80000000;
+            else
+                color_phase <= color_phase + 32'h369ea4f3;
 
             if (in_active)
                 read_rgb <= buffered_rgb;
