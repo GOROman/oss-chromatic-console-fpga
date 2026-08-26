@@ -466,6 +466,9 @@ module top #(parameter ISSIMU=0)
     wire nes_uvc_line_valid;
     wire nes_uvc_frame_valid;
     wire [22:0] composite_frequency_hz;
+    wire PHY_CLKOUT;
+    wire [7:0] composite_ctrl_data;
+    wire composite_ctrl_valid;
     composite_mono u_composite_mono (
         .clk(hClk),
         .dac_clk(fClk),
@@ -480,6 +483,9 @@ module top #(parameter ISSIMU=0)
         .freq_coarse_up(BTN_DPAD_UP_filtered | MCU_buttons[4]),
         .freq_reset(BTN_B_filtered | MCU_buttons[2]),
         .carrier_test(BTN_A_filtered | MCU_buttons[3]),
+        .ctrl_clk(gClk),
+        .ctrl_data(composite_ctrl_data),
+        .ctrl_valid(composite_ctrl_valid),
         .frequency_hz(composite_frequency_hz),
         .level_black(composite_black),
         .level_white(composite_white)
@@ -534,8 +540,28 @@ module top #(parameter ISSIMU=0)
 
     reg UART_TXD;
     wire UART_RXD;
-    wire PHY_CLKOUT;
     wire usblocked;
+    wire composite_ctrl_txd_unused;
+    wire composite_ctrl_tx_busy_unused;
+    wire [15:0] composite_ctrl_rx_word;
+    UART2 #(.CLK_FREQ(30'd8388608)) u_composite_ctrl_uart (
+        .CLK(gClk),
+        .RST(~lock_o),
+        .UART_TXD(composite_ctrl_txd_unused),
+        .UART_RXD(UART_RXD),
+        .UART_RTS(),
+        .UART_CTS(1'b0),
+        .BAUD_RATE(32'd115200),
+        .PARITY_BIT(8'd0),
+        .STOP_BIT(8'd0),
+        .DATA_BITS(8'd8),
+        .TX_DATA(16'd0),
+        .TX_DATA_VAL(1'b0),
+        .TX_BUSY(composite_ctrl_tx_busy_unused),
+        .RX_DATA(composite_ctrl_rx_word),
+        .RX_DATA_VAL(composite_ctrl_valid)
+    );
+    assign composite_ctrl_data = composite_ctrl_rx_word[7:0];
     always@(posedge PHY_CLKOUT or negedge usblocked)
     begin
         if(~usblocked)

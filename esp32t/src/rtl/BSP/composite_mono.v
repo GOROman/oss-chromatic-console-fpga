@@ -15,6 +15,9 @@ module composite_mono (
     input              freq_coarse_up,
     input              freq_reset,
     input              carrier_test,
+    input              ctrl_clk,
+    input      [7:0]   ctrl_data,
+    input              ctrl_valid,
     output reg [22:0]  frequency_hz,
     output reg         level_black,
     output reg         level_white
@@ -114,12 +117,79 @@ module composite_mono (
     reg        freq_coarse_up_d;
     reg [22:0] freq_repeat_count;
     reg        freq_repeat_active;
+    reg [7:0]  black_level;
+    reg [7:0]  luma_gain;
+    reg [7:0]  saturation_gain;
+    reg [7:0]  burst_gain;
+    reg [31:0] hue_phase_offset;
+    reg [2:0]  pattern_mode;
+
+    // USB control frame: A5 5A command value_le32. The source registers stay
+    // stable until the next complete frame; a toggle transfers each snapshot.
+    reg [2:0]  ctrl_state;
+    reg [7:0]  ctrl_command;
+    reg [31:0] ctrl_value_shift;
+    reg [7:0]  ctrl_snapshot_command;
+    reg [31:0] ctrl_snapshot_value;
+    reg        ctrl_snapshot_toggle;
+    always @(posedge ctrl_clk or negedge reset_n) begin
+        if (!reset_n) begin
+            ctrl_state           <= 3'd0;
+            ctrl_command         <= 8'd0;
+            ctrl_value_shift     <= 32'd0;
+            ctrl_snapshot_command <= 8'd0;
+            ctrl_snapshot_value  <= 32'd0;
+            ctrl_snapshot_toggle <= 1'b0;
+        end else if (ctrl_valid) begin
+            case (ctrl_state)
+                3'd0: if (ctrl_data == 8'ha5) ctrl_state <= 3'd1;
+                3'd1: begin
+                    if (ctrl_data == 8'h5a)
+                        ctrl_state <= 3'd2;
+                    else if (ctrl_data != 8'ha5)
+                        ctrl_state <= 3'd0;
+                end
+                3'd2: begin ctrl_command <= ctrl_data; ctrl_state <= 3'd3; end
+                3'd3: begin ctrl_value_shift[7:0] <= ctrl_data; ctrl_state <= 3'd4; end
+                3'd4: begin ctrl_value_shift[15:8] <= ctrl_data; ctrl_state <= 3'd5; end
+                3'd5: begin ctrl_value_shift[23:16] <= ctrl_data; ctrl_state <= 3'd6; end
+                default: begin
+                    ctrl_snapshot_command <= ctrl_command;
+                    ctrl_snapshot_value <= {ctrl_data, ctrl_value_shift[23:0]};
+                    ctrl_snapshot_toggle <= ~ctrl_snapshot_toggle;
+                    ctrl_state <= 3'd0;
+                end
+            endcase
+        end
+    end
+
+    reg [1:0]  ctrl_toggle_sync;
+    reg        ctrl_toggle_seen;
+    reg [7:0]  ctrl_command_meta;
+    reg [7:0]  ctrl_command_sync;
+    reg [31:0] ctrl_value_meta;
+    reg [31:0] ctrl_value_sync;
+    always @(posedge clk or negedge reset_n) begin
+        if (!reset_n) begin
+            ctrl_toggle_sync <= 2'b00;
+            ctrl_command_meta <= 8'd0;
+            ctrl_command_sync <= 8'd0;
+            ctrl_value_meta <= 32'd0;
+            ctrl_value_sync <= 32'd0;
+        end else begin
+            ctrl_toggle_sync <= {ctrl_toggle_sync[0], ctrl_snapshot_toggle};
+            ctrl_command_meta <= ctrl_snapshot_command;
+            ctrl_command_sync <= ctrl_command_meta;
+            ctrl_value_meta <= ctrl_snapshot_value;
+            ctrl_value_sync <= ctrl_value_meta;
+        end
+    end
 
     // Empirically color-locking subcarrier frequency on the target display.
-    localparam [31:0] COLOR_INCREMENT_DEFAULT = 32'h369fd76a;
+    localparam [31:0] COLOR_INCREMENT_DEFAULT = 32'h369ff26a;
     localparam [31:0] COLOR_INCREMENT_STEP    = 32'h00000a00;
     localparam [31:0] COLOR_INCREMENT_COARSE  = 32'h0003e800;
-    localparam [22:0] COLOR_FREQUENCY_DEFAULT = 23'd3579863;
+    localparam [22:0] COLOR_FREQUENCY_DEFAULT = 23'd3579890;
     localparam [22:0] COLOR_FREQUENCY_STEP    = 23'd10;
     localparam [22:0] COLOR_FREQUENCY_COARSE  = 23'd1000;
     localparam [22:0] REPEAT_DELAY_TICKS      = 23'd5032199;
@@ -136,21 +206,23 @@ module composite_mono (
     wire [9:0] active_x = h_count - H_ACTIVE_BEG;
     wire [7:0] source_x = active_x / 3;
     wire [8:0] buffered_rgb = display_bank ? line1[source_x] : line0[source_x];
+    wire [2:0] gray_level = 3'd7 - source_x[7:5];
+    wire [8:0] gray_rgb = {gray_level, gray_level, gray_level};
 
-    // Composite-only color bars, reversed to match the mirrored display path.
+    // Standard NTSC color-bar order from screen left to right.
     // UVC and the built-in LCD remain connected to the normal game stream.
     function [8:0] color_bar;
         input [2:0] bar;
         begin
             case (bar)
-                3'd0: color_bar = 9'b000_000_000; // black
-                3'd1: color_bar = 9'b000_000_111; // blue
-                3'd2: color_bar = 9'b111_000_000; // red
-                3'd3: color_bar = 9'b111_000_111; // magenta
-                3'd4: color_bar = 9'b000_111_000; // green
-                3'd5: color_bar = 9'b000_111_111; // cyan
-                3'd6: color_bar = 9'b111_111_000; // yellow
-                default: color_bar = 9'b111_111_111; // white
+                3'd0: color_bar = 9'b111_111_111; // white
+                3'd1: color_bar = 9'b111_111_000; // yellow
+                3'd2: color_bar = 9'b000_111_111; // cyan
+                3'd3: color_bar = 9'b000_111_000; // green
+                3'd4: color_bar = 9'b111_000_111; // magenta
+                3'd5: color_bar = 9'b111_000_000; // red
+                3'd6: color_bar = 9'b000_000_111; // blue
+                default: color_bar = 9'b000_000_000; // black
             endcase
         end
     endfunction
@@ -306,8 +378,13 @@ module composite_mono (
     wire [2:0] active_r = read_rgb[8:6];
     wire [2:0] active_g = read_rgb[5:3];
     wire [2:0] active_b = read_rgb[2:0];
+    // Widen each RGB component before multiplying. Without this explicit
+    // extension Verilog sizes each product from its narrow operands, so the
+    // white value (112) is truncated to roughly one fifth of its real luma.
     wire [6:0] active_y_raw =
-        (active_r * 4'd5) + (active_g * 4'd9) + (active_b * 3'd2);
+        ({4'd0, active_r} * 7'd5) +
+        ({4'd0, active_g} * 7'd9) +
+        ({4'd0, active_b} * 7'd2);
     wire signed [7:0] active_i_raw =
         ($signed({1'b0, active_r}) * 8'sd10) -
         ($signed({1'b0, active_g}) * 8'sd5) -
@@ -331,12 +408,44 @@ module composite_mono (
             freq_coarse_up_d   <= 1'b0;
             freq_repeat_count  <= 23'd0;
             freq_repeat_active <= 1'b0;
+            ctrl_toggle_seen <= 1'b0;
+            black_level <= 8'd17;
+            luma_gain <= 8'd49;
+            saturation_gain <= 8'd146;
+            burst_gain <= 8'd75;
+            hue_phase_offset <= 32'd3400182443; // 285 degrees
+            pattern_mode <= 3'd1;
         end else begin
             freq_down_d <= freq_down;
             freq_up_d   <= freq_up;
             freq_coarse_down_d <= freq_coarse_down;
             freq_coarse_up_d   <= freq_coarse_up;
-            if (freq_reset) begin
+            if (ctrl_toggle_sync[1] != ctrl_toggle_seen) begin
+                ctrl_toggle_seen <= ctrl_toggle_sync[1];
+                case (ctrl_command_sync)
+                    8'h01: begin
+                        frequency_hz <= ctrl_value_sync[22:0];
+                        color_increment <= COLOR_INCREMENT_DEFAULT +
+                            ((ctrl_value_sync - COLOR_FREQUENCY_DEFAULT) << 8);
+                    end
+                    8'h02: black_level <= ctrl_value_sync[7:0];
+                    8'h03: luma_gain <= ctrl_value_sync[7:0];
+                    8'h04: saturation_gain <= ctrl_value_sync[7:0];
+                    8'h05: hue_phase_offset <= ctrl_value_sync;
+                    8'h06: burst_gain <= ctrl_value_sync[7:0];
+                    8'h07: pattern_mode <= ctrl_value_sync[2:0];
+                    8'h08: begin
+                        black_level <= 8'd17;
+                        luma_gain <= 8'd49;
+                        saturation_gain <= 8'd146;
+                        burst_gain <= 8'd75;
+                        hue_phase_offset <= 32'd3400182443;
+                        pattern_mode <= 3'd1;
+                        color_increment <= COLOR_INCREMENT_DEFAULT;
+                        frequency_hz <= COLOR_FREQUENCY_DEFAULT;
+                    end
+                endcase
+            end else if (freq_reset) begin
                 color_increment <= COLOR_INCREMENT_DEFAULT;
                 frequency_hz <= COLOR_FREQUENCY_DEFAULT;
                 freq_repeat_count <= 23'd0;
@@ -407,9 +516,16 @@ module composite_mono (
             if (h_count == 11'd0 && ready_y == v_count[7:0])
                 display_bank <= ready_bank;
 
-            if (in_active)
-                read_rgb <= buffered_rgb;
-            else
+            if (in_active) begin
+                case (pattern_mode)
+                    3'd0: read_rgb <= buffered_rgb;
+                    3'd1: read_rgb <= color_bar(source_x[7:5]);
+                    3'd2: read_rgb <= source_x[7] ? 9'b000_000_000 :
+                                                        9'b111_111_111;
+                    3'd3: read_rgb <= gray_rgb;
+                    default: read_rgb <= color_bar(source_x[7:5]);
+                endcase
+            end else
                 read_rgb <= 9'd0;
 
         end
@@ -417,30 +533,39 @@ module composite_mono (
 
     // Generate chroma as well as the one-bit DAC at 8x the video clock. This
     // raises subcarrier resolution from 4.7 to about 37.5 samples per cycle.
-    wire signed [4:0] fast_sub_sin = sin16(fast_color_phase[31:28]);
+    wire [31:0] fast_active_phase = fast_color_phase + hue_phase_offset;
+    wire signed [4:0] fast_sub_sin = sin16(fast_active_phase[31:28]);
     wire signed [4:0] fast_sub_cos =
+        sin16(fast_active_phase[31:28] + 4'd4);
+    wire signed [4:0] fast_burst_cos =
         sin16(fast_color_phase[31:28] + 4'd4);
     wire signed [14:0] fast_chroma_mix =
         (active_i_raw * fast_sub_cos) + (active_q_raw * fast_sub_sin);
-    wire signed [9:0] fast_chroma_level = fast_chroma_mix >>> 4;
+    wire signed [23:0] fast_chroma_product =
+        fast_chroma_mix * $signed({1'b0, saturation_gain});
+    wire signed [11:0] fast_chroma_level = fast_chroma_product >>> 11;
+    wire [15:0] fast_luma_product = active_y_raw * luma_gain;
+    wire [9:0] fast_luma_level = fast_luma_product >> 7;
     wire signed [10:0] fast_active_sum =
-        11'sd60 + $signed({3'b000, gamma_y(active_y_raw)}) +
+        $signed({3'b000, black_level}) +
+        $signed({1'b0, fast_luma_level}) +
         fast_chroma_level;
     wire signed [7:0] fast_sub_cos_ext =
-        {{3{fast_sub_cos[4]}}, fast_sub_cos};
-    wire signed [9:0] fast_burst_sum =
-        10'sd60 + ($signed(fast_sub_cos_ext) <<< 1) +
-        ($signed(fast_sub_cos_ext) >>> 1);
+        {{3{fast_burst_cos[4]}}, fast_burst_cos};
+    wire signed [17:0] fast_burst_product =
+        $signed(fast_sub_cos_ext) * $signed({1'b0, burst_gain}) * 5;
+    wire signed [10:0] fast_burst_sum =
+        $signed({3'b000, black_level}) + (fast_burst_product >>> 8);
     wire [7:0] fast_burst_target =
-        fast_burst_sum < 10'sd0 ? 8'd0 :
-        fast_burst_sum > 10'sd255 ? 8'd255 : fast_burst_sum[7:0];
+        fast_burst_sum < 11'sd0 ? 8'd0 :
+        fast_burst_sum > 11'sd255 ? 8'd255 : fast_burst_sum[7:0];
     wire [7:0] fast_active_target =
         fast_active_sum < 11'sd16 ? 8'd16 :
         fast_active_sum > 11'sd255 ? 8'd255 : fast_active_sum[7:0];
     wire [7:0] fast_dac_target =
         (in_hsync || in_vsync) ? 8'd0 :
         (in_burst ? fast_burst_target :
-        (in_active ? fast_active_target : 8'd60));
+        (in_active ? fast_active_target : black_level));
     wire [8:0] fast_sigma_sum = {1'b0, sigma_acc[7:0]} +
                                 {1'b0, fast_dac_target};
     wire [31:0] fast_color_increment = color_increment >> 3;

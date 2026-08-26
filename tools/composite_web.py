@@ -12,22 +12,16 @@ from composite_control import encode_value, find_device, send_frame
 
 HTML_PATH = Path(__file__).with_name("composite_web.html")
 CURRENT_TUNING = {
-    "frequency": 3579863,
-    "black": 40,
-    "luma": 128,
-    "saturation": 128,
-    "hue": 330.0,
-    "burst": 128,
-    "pattern": "game",
+    "frequency": 3579890,
+    "black": 17,
+    "luma": 49,
+    "saturation": 146,
+    "hue": 285.0,
+    "burst": 75,
+    "pattern": "bars",
 }
 FPGA_DEFAULTS = {
-    "frequency": 3579733,
-    "black": 60,
-    "luma": 128,
-    "saturation": 32,
-    "hue": 300.0,
-    "burst": 128,
-    "pattern": "bars",
+    **CURRENT_TUNING,
 }
 
 
