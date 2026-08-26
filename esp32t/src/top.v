@@ -1,5 +1,7 @@
 // top.v
 
+`include "rtl/BSP/composite_mono.v"
+
 module top #(parameter ISSIMU=0)
 (
     output              ADC_SEL,
@@ -457,8 +459,39 @@ module top #(parameter ISSIMU=0)
     assign CART_WR = 1'b1;
     assign CART_DATA_DIR_E = 1'b0;
     assign IR_LED = 1'b0;
-    assign LINK_CLK = 1'bz;
+    wire composite_black;
+    wire composite_white;
+    composite_mono u_composite_mono (
+        .clk(hClk),
+        .reset_n(~memrst),
+        .pixel_valid(gb_lcd_clkena),
+        .pixel_rgb555(gb_lcd_data),
+        .frame_vsync(gb_lcd_vsync),
+        .level_black(composite_black),
+        .level_white(composite_white)
+    );
+
+    // Pin 2 oscilloscope test: gClk (~8.388 MHz) / (2 * 69905) ~= 60 Hz.
+    reg [16:0] link_test_counter = 17'd0;
+    reg link_test_60hz = 1'b0;
+    reg link_test_30hz = 1'b0;
+    always @(posedge gClk) begin
+        if (link_test_counter == 17'd69904) begin
+            link_test_counter <= 17'd0;
+            link_test_60hz <= ~link_test_60hz;
+            if (link_test_60hz)
+                link_test_30hz <= ~link_test_30hz;
+        end else begin
+            link_test_counter <= link_test_counter + 1'b1;
+        end
+    end
+
+    // Pre-NES Chromatic link idle behavior, with a temporary 60 Hz clock
+    // substituted for the Game Boy core's serial clock output.
+    // Delta-sigma monochrome composite output on confirmed link pin 5.
     assign LINK_OUT = 1'b1;
+    assign LINK_CLK = composite_white;
+    assign LINK_SD  = 1'bz;
 
     wire nes_uvc_valid;
     wire [17:0] nes_uvc_data;
