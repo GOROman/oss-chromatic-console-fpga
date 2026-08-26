@@ -3,11 +3,18 @@
 // Pin 5 emits a high-rate delta-sigma stream through a 240-ohm resistor.
 module composite_mono (
     input              clk,
+    input              dac_clk,
     input              reset_n,
     input              uvc_valid,
     input      [17:0]  uvc_data,
     input              uvc_line_valid,
     input              uvc_frame_valid,
+    input              freq_down,
+    input              freq_up,
+    input              freq_coarse_down,
+    input              freq_coarse_up,
+    input              freq_reset,
+    output reg [22:0]  frequency_hz,
     output reg         level_black,
     output reg         level_white
 );
@@ -98,6 +105,27 @@ module composite_mono (
     reg [8:0]  read_rgb;
     reg [8:0]  sigma_acc;
     reg [31:0] color_phase;
+    reg [31:0] fast_color_phase;
+    reg [31:0] color_increment;
+    reg        freq_down_d;
+    reg        freq_up_d;
+    reg        freq_coarse_down_d;
+    reg        freq_coarse_up_d;
+    reg [22:0] freq_repeat_count;
+    reg        freq_repeat_active;
+
+    localparam [31:0] COLOR_INCREMENT_DEFAULT = 32'h37252e33;
+    localparam [31:0] COLOR_INCREMENT_STEP    = 32'h00004000;
+    localparam [31:0] COLOR_INCREMENT_COARSE  = 32'h0003e800;
+    localparam [22:0] COLOR_FREQUENCY_DEFAULT = 23'd3579545;
+    localparam [22:0] COLOR_FREQUENCY_STEP    = 23'd64;
+    localparam [22:0] COLOR_FREQUENCY_COARSE  = 23'd1000;
+    localparam [22:0] REPEAT_DELAY_TICKS      = 23'd5032199;
+    localparam [22:0] REPEAT_RATE_TICKS       = 23'd838699;
+    wire [2:0] freq_key_count = {2'b00, freq_down} +
+                                {2'b00, freq_up} +
+                                {2'b00, freq_coarse_down} +
+                                {2'b00, freq_coarse_up};
 
     wire in_hsync = h_count < H_SYNC_END;
     wire in_vsync = v_count >= V_SYNC_BEG && v_count < V_SYNC_END;
@@ -106,6 +134,24 @@ module composite_mono (
     wire [9:0] active_x = h_count - H_ACTIVE_BEG;
     wire [7:0] source_x = active_x / 3;
     wire [8:0] buffered_rgb = display_bank ? line1[source_x] : line0[source_x];
+
+    // Composite-only SMPTE-style bars for physical color decoder bring-up.
+    // UVC and the built-in LCD remain connected to the normal game stream.
+    function [8:0] color_bar;
+        input [2:0] bar;
+        begin
+            case (bar)
+                3'd0: color_bar = 9'b111_111_111; // white
+                3'd1: color_bar = 9'b111_111_000; // yellow
+                3'd2: color_bar = 9'b000_111_111; // cyan
+                3'd3: color_bar = 9'b000_111_000; // green
+                3'd4: color_bar = 9'b111_000_111; // magenta
+                3'd5: color_bar = 9'b111_000_000; // red
+                3'd6: color_bar = 9'b000_000_111; // blue
+                default: color_bar = 9'b000_000_000; // black
+            endcase
+        end
+    endfunction
 
     // 16-step sine is sufficient at 16.777 MHz (4.69 samples/subcarrier).
     function signed [4:0] sin16;
@@ -162,24 +208,85 @@ module composite_mono (
     wire in_burst = !in_vsync && h_count >= 11'd96 && h_count < 11'd138;
     // SMPTE 170M defines burst as the 180-degree inversion of the
     // reference subcarrier used by the I/Q modulation equations.
-    wire signed [8:0] burst_sum = 9'sd64 - (sub_cos * 4'sd4);
+    // Deliberately strong during color-lock bring-up; reduce after the
+    // receiver reliably exits its monochrome color-killer mode.
+    wire signed [8:0] burst_sum = 9'sd64 - (sub_cos * 5'sd8);
     wire [7:0] burst_target = burst_sum[7:0];
     wire [7:0] video_target =
         in_active ? active_target : (in_burst ? burst_target : 8'd64);
-    wire [8:0] sigma_sum = {1'b0, sigma_acc[7:0]} +
-                           {1'b0, video_target};
-
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
             h_count      <= 11'd0;
             v_count      <= 9'd0;
             display_bank <= 1'b0;
             read_rgb     <= 9'd0;
-            sigma_acc    <= 9'd0;
             color_phase  <= 32'd0;
-            level_black  <= 1'b0;
-            level_white  <= 1'b0;
+            color_increment <= COLOR_INCREMENT_DEFAULT;
+            frequency_hz <= COLOR_FREQUENCY_DEFAULT;
+            freq_down_d  <= 1'b0;
+            freq_up_d    <= 1'b0;
+            freq_coarse_down_d <= 1'b0;
+            freq_coarse_up_d   <= 1'b0;
+            freq_repeat_count  <= 23'd0;
+            freq_repeat_active <= 1'b0;
         end else begin
+            freq_down_d <= freq_down;
+            freq_up_d   <= freq_up;
+            freq_coarse_down_d <= freq_coarse_down;
+            freq_coarse_up_d   <= freq_coarse_up;
+            if (freq_reset) begin
+                color_increment <= COLOR_INCREMENT_DEFAULT;
+                frequency_hz <= COLOR_FREQUENCY_DEFAULT;
+                freq_repeat_count <= 23'd0;
+                freq_repeat_active <= 1'b0;
+            end else if (freq_down && !freq_down_d) begin
+                color_increment <= color_increment - COLOR_INCREMENT_STEP;
+                frequency_hz <= frequency_hz - COLOR_FREQUENCY_STEP;
+                freq_repeat_count <= 23'd0;
+                freq_repeat_active <= 1'b0;
+            end else if (freq_up && !freq_up_d) begin
+                color_increment <= color_increment + COLOR_INCREMENT_STEP;
+                frequency_hz <= frequency_hz + COLOR_FREQUENCY_STEP;
+                freq_repeat_count <= 23'd0;
+                freq_repeat_active <= 1'b0;
+            end else if (freq_coarse_down && !freq_coarse_down_d) begin
+                color_increment <= color_increment - COLOR_INCREMENT_COARSE;
+                frequency_hz <= frequency_hz - COLOR_FREQUENCY_COARSE;
+                freq_repeat_count <= 23'd0;
+                freq_repeat_active <= 1'b0;
+            end else if (freq_coarse_up && !freq_coarse_up_d) begin
+                color_increment <= color_increment + COLOR_INCREMENT_COARSE;
+                frequency_hz <= frequency_hz + COLOR_FREQUENCY_COARSE;
+                freq_repeat_count <= 23'd0;
+                freq_repeat_active <= 1'b0;
+            end else if (freq_key_count == 3'd1) begin
+                if ((!freq_repeat_active &&
+                     freq_repeat_count == REPEAT_DELAY_TICKS) ||
+                    (freq_repeat_active &&
+                     freq_repeat_count == REPEAT_RATE_TICKS)) begin
+                    freq_repeat_count <= 23'd0;
+                    freq_repeat_active <= 1'b1;
+                    if (freq_down) begin
+                        color_increment <= color_increment - COLOR_INCREMENT_STEP;
+                        frequency_hz <= frequency_hz - COLOR_FREQUENCY_STEP;
+                    end else if (freq_up) begin
+                        color_increment <= color_increment + COLOR_INCREMENT_STEP;
+                        frequency_hz <= frequency_hz + COLOR_FREQUENCY_STEP;
+                    end else if (freq_coarse_down) begin
+                        color_increment <= color_increment - COLOR_INCREMENT_COARSE;
+                        frequency_hz <= frequency_hz - COLOR_FREQUENCY_COARSE;
+                    end else begin
+                        color_increment <= color_increment + COLOR_INCREMENT_COARSE;
+                        frequency_hz <= frequency_hz + COLOR_FREQUENCY_COARSE;
+                    end
+                end else begin
+                    freq_repeat_count <= freq_repeat_count + 1'b1;
+                end
+            end else begin
+                freq_repeat_count <= 23'd0;
+                freq_repeat_active <= 1'b0;
+            end
+
             // Start the composite frame one line before active video. The UVC
             // preamble plus first-line burst completes during this lead line.
             if (uvc_frame_valid && !frame_valid_d) begin
@@ -198,7 +305,8 @@ module composite_mono (
             if (h_count == 11'd0 && ready_y == v_count[7:0])
                 display_bank <= ready_bank;
 
-            // 3.579545 MHz / 16.777160 MHz * 2^32. Re-anchor the
+            // 3.579545 MHz / 16.774000 MHz * 2^32, using the measured hClk.
+            // Re-anchor the
             // subcarrier to alternating 0/180-degree line phases, matching
             // NTSC's 227.5 color cycles per scanline despite integer clocks.
             if (uvc_frame_valid && !frame_valid_d)
@@ -206,21 +314,52 @@ module composite_mono (
             else if (h_count == H_TOTAL - 1)
                 color_phase <= v_count[0] ? 32'd0 : 32'h80000000;
             else
-                color_phase <= color_phase + 32'h369ea4f3;
+                color_phase <= color_phase + color_increment;
 
             if (in_active)
-                read_rgb <= buffered_rgb;
+                read_rgb <= color_bar(source_x[7:5]);
             else
                 read_rgb <= 9'd0;
 
+        end
+    end
+
+    // Generate chroma as well as the one-bit DAC at 8x the video clock. This
+    // raises subcarrier resolution from 4.7 to about 37.5 samples per cycle.
+    wire signed [4:0] fast_sub_sin = sin16(fast_color_phase[31:28]);
+    wire signed [4:0] fast_sub_cos =
+        sin16(fast_color_phase[31:28] + 4'd4);
+    wire signed [14:0] fast_chroma_mix =
+        (active_i_raw * fast_sub_cos) + (active_q_raw * fast_sub_sin);
+    wire signed [9:0] fast_chroma_level = fast_chroma_mix >>> 4;
+    wire signed [10:0] fast_active_sum =
+        11'sd64 + $signed({4'b0000, active_y_raw}) +
+        $signed({6'b000000, active_y_raw[6:2]}) + fast_chroma_level;
+    wire [7:0] fast_active_target =
+        fast_active_sum < 11'sd16 ? 8'd16 :
+        fast_active_sum > 11'sd240 ? 8'd240 : fast_active_sum[7:0];
+    wire [7:0] fast_dac_target =
+        (in_hsync || in_vsync) ? 8'd0 :
+        (in_active ? fast_active_target : 8'd64);
+    wire [8:0] fast_sigma_sum = {1'b0, sigma_acc[7:0]} +
+                                {1'b0, fast_dac_target};
+    wire [31:0] fast_color_increment = color_increment >> 3;
+    wire frequency_adjusting = freq_down || freq_up ||
+                               freq_coarse_down || freq_coarse_up;
+    always @(posedge dac_clk or negedge reset_n) begin
+        if (!reset_n) begin
+            sigma_acc   <= 9'd0;
+            fast_color_phase <= 32'd0;
             level_black <= 1'b0;
-            if (in_hsync || in_vsync) begin
-                sigma_acc   <= 9'd0;
-                level_white <= 1'b0;
-            end else begin
-                sigma_acc   <= sigma_sum;
-                level_white <= sigma_sum[8];
-            end
+            level_white <= 1'b0;
+        end else begin
+            fast_color_phase <= fast_color_phase + fast_color_increment;
+            sigma_acc   <= fast_sigma_sum;
+            level_black <= 1'b0;
+            // While tuning, expose a continuous carrier so a frequency
+            // counter can resolve fine steps; release restores composite.
+            level_white <= frequency_adjusting ? ~fast_sub_cos[4] :
+                           (in_burst ? ~fast_sub_cos[4] : fast_sigma_sum[8]);
         end
     end
 endmodule

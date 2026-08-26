@@ -465,13 +465,21 @@ module top #(parameter ISSIMU=0)
     wire [17:0] nes_uvc_data;
     wire nes_uvc_line_valid;
     wire nes_uvc_frame_valid;
+    wire [22:0] composite_frequency_hz;
     composite_mono u_composite_mono (
         .clk(hClk),
+        .dac_clk(fClk),
         .reset_n(~memrst),
         .uvc_valid(nes_uvc_valid),
         .uvc_data(nes_uvc_data),
         .uvc_line_valid(nes_uvc_line_valid),
         .uvc_frame_valid(nes_uvc_frame_valid),
+        .freq_down(BTN_DPAD_LEFT_filtered | MCU_buttons[6]),
+        .freq_up(BTN_DPAD_RIGHT_filtered | MCU_buttons[5]),
+        .freq_coarse_down(BTN_DPAD_DOWN_filtered | MCU_buttons[7]),
+        .freq_coarse_up(BTN_DPAD_UP_filtered | MCU_buttons[4]),
+        .freq_reset(BTN_B_filtered | MCU_buttons[2]),
+        .frequency_hz(composite_frequency_hz),
         .level_black(composite_black),
         .level_white(composite_white)
     );
@@ -493,7 +501,7 @@ module top #(parameter ISSIMU=0)
 
     // Pre-NES Chromatic link idle behavior, with a temporary 60 Hz clock
     // substituted for the Game Boy core's serial clock output.
-    // Delta-sigma monochrome composite output on confirmed link pin 5.
+    // Single-pin composite output: pin 5 through 240R into 75 ohms.
     assign LINK_OUT = 1'b1;
     assign LINK_CLK = composite_white;
     assign LINK_SD  = 1'bz;
@@ -519,7 +527,8 @@ module top #(parameter ISSIMU=0)
         .lcd_vsync(gb_lcd_vsync),
         .uvc_valid(nes_uvc_valid), .uvc_data(nes_uvc_data),
         .uvc_line_valid(nes_uvc_line_valid),
-        .uvc_frame_valid(nes_uvc_frame_valid)
+        .uvc_frame_valid(nes_uvc_frame_valid),
+        .display_frequency_hz(composite_frequency_hz)
     );
 
     reg UART_TXD;

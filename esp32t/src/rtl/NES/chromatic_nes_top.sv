@@ -23,7 +23,8 @@ module chromatic_nes_top (
     output wire        uvc_valid,
     output wire [17:0] uvc_data,
     output wire        uvc_line_valid,
-    output wire        uvc_frame_valid
+    output wire        uvc_frame_valid,
+    input  wire [22:0] display_frequency_hz
 );
     localparam integer CLK_HZ = 16_777_160;
     localparam integer PPU_HZ = 5_369_318;
@@ -156,6 +157,7 @@ module chromatic_nes_top (
         .in_valid(raw_pixel_valid), .in_pixel(raw_pixel_data),
         .in_vsync(raw_lcd_vsync),
         .lcd_on_in(~nes_reset),
+        .display_frequency_hz(display_frequency_hz),
         .out_valid(pixel_valid), .out_pixel(pixel_data),
         .out_mode(lcd_mode), .out_vsync(lcd_vsync),
         .out_lcd_on(lcd_on)
