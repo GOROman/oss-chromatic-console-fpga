@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Chromatic Composite Control</title>
+  <style>
+    :root { color-scheme: dark; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    body { margin: 0; background: #0b0d10; color: #e8edf2; }
+    main { width: min(760px, calc(100% - 32px)); margin: 32px auto; }
+    h1 { font-size: 22px; margin: 0 0 6px; }
+    #status { color: #8fa2b5; margin-bottom: 24px; }
+    .panel { background: #15191e; border: 1px solid #2b333c; border-radius: 12px; padding: 18px; }
+    .control { display: grid; grid-template-columns: 130px 1fr 110px; gap: 14px; align-items: center; margin: 14px 0; }
+    input[type=range] { width: 100%; accent-color: #51d88a; }
+    input[type=number], select, button { box-sizing: border-box; width: 100%; background: #090b0e; color: #fff; border: 1px solid #3a4652; border-radius: 7px; padding: 9px; font: inherit; }
+    button { cursor: pointer; background: #25303a; }
+    button:hover { border-color: #51d88a; }
+    .buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 22px; }
+    #message { min-height: 1.4em; margin-top: 16px; color: #51d88a; }
+    @media (max-width: 600px) { .control { grid-template-columns: 1fr 84px; } .control label { grid-column: 1 / -1; } .buttons { grid-template-columns: 1fr 1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Chromatic Composite Control</h1>
+  <div id="status">接続確認中…</div>
+  <section class="panel">
+    <div class="control"><label for="frequency">周波数 (Hz)</label><input id="frequency" type="range" min="3578000" max="3581000" step="10"><input data-number="frequency" type="number" min="3000000" max="4000000" step="10"></div>
+    <div class="control"><label for="black">黒レベル</label><input id="black" type="range" min="0" max="255"><input data-number="black" type="number" min="0" max="255"></div>
+    <div class="control"><label for="luma">輝度</label><input id="luma" type="range" min="0" max="255"><input data-number="luma" type="number" min="0" max="255"></div>
+    <div class="control"><label for="saturation">彩度</label><input id="saturation" type="range" min="0" max="255"><input data-number="saturation" type="number" min="0" max="255"></div>
+    <div class="control"><label for="hue">色相 (度)</label><input id="hue" type="range" min="0" max="359" step="1"><input data-number="hue" type="number" min="0" max="359" step="1"></div>
+    <div class="control"><label for="burst">バースト</label><input id="burst" type="range" min="0" max="255"><input data-number="burst" type="number" min="0" max="255"></div>
+    <div class="control"><label for="pattern">表示</label><select id="pattern"><option value="game">ゲーム</option><option value="bars">カラーバー</option><option value="white-black">白／黒</option><option value="gray">グレースケール</option></select><button id="applyPattern">反映</button></div>
+    <div class="buttons"><button data-preset="game">ゲーム</button><button data-preset="bars">カラーバー</button><button data-preset="white-black">白／黒</button><button id="reset">FPGA初期値</button></div>
+    <div id="message"></div>
+  </section>
+</main>
+<script>
+const names = ['frequency', 'black', 'luma', 'saturation', 'hue', 'burst'];
+let timer;
+async function send(command, value) {
+  const message = document.querySelector('#message');
+  message.textContent = `${command} を送信中…`;
+  try {
+    const response = await fetch('/api/control', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({command, value})});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || response.statusText);
+    message.textContent = `${command} = ${value ?? 'defaults'} を反映`;
+    return result;
+  } catch (error) { message.textContent = `エラー: ${error.message}`; throw error; }
+}
+function setControl(name, value) {
+  document.querySelector(`#${name}`).value = value;
+  document.querySelector(`[data-number=${name}]`).value = value;
+}
+function queue(name, value) {
+  setControl(name, value);
+  clearTimeout(timer);
+  timer = setTimeout(() => send(name, Number(value)), 120);
+}
+for (const name of names) {
+  document.querySelector(`#${name}`).addEventListener('input', e => queue(name, e.target.value));
+  document.querySelector(`[data-number=${name}]`).addEventListener('change', e => queue(name, e.target.value));
+}
+document.querySelector('#applyPattern').onclick = () => send('pattern', document.querySelector('#pattern').value);
+document.querySelectorAll('[data-preset]').forEach(button => button.onclick = () => { document.querySelector('#pattern').value = button.dataset.preset; send('pattern', button.dataset.preset); });
+document.querySelector('#reset').onclick = async () => { const state = await send('reset'); loadState(state); };
+function loadState(state) { names.forEach(name => setControl(name, state[name])); document.querySelector('#pattern').value = state.pattern; document.querySelector('#status').textContent = `USB UART: ${state.device}`; }
+fetch('/api/state').then(r => r.json()).then(loadState).catch(e => document.querySelector('#status').textContent = `接続エラー: ${e.message}`);
+</script>
+</body>
+</html>
